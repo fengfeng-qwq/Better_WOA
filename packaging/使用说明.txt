@@ -1,0 +1,46 @@
+Better_WOA 使用说明（Windows x64）
+================================
+
+一、安装与启动
+--------------
+1. 正式版本可下载 Better_WOA-<版本>-win-x64-setup.exe 安装。
+   默认安装到 %LOCALAPPDATA%\Programs\Better_WOA，不需要管理员权限。
+   也可以在安装页修改安装目录。
+   beta 2 的安装器与可执行文件未签名。Windows 可能显示未知发布者或 SmartScreen 提示；
+   请从官方 Release 下载，并用 SHA256SUMS.txt 校验文件。
+2. 安装完成后双击桌面的 Better_WOA 快捷方式，或从开始菜单打开。
+3. 安装器不会自动启动程序。升级会覆盖程序文件，保留用户数据。
+4. 验证 ZIP 仍可解压到任意目录，双击其中的 woa_better.exe 运行，无需另装 Python。
+
+二、adb 依赖（必须）
+--------------------
+程序不自带 adb。Winget 安装 BetterWOA.Better_WOA 时会自动安装
+Google.PlatformTools；手动安装 setup.exe 的用户请先安装 Platform Tools，
+也可以把 adb.exe 放到用户级目录。
+
+自动发现顺序：
+1. 安装目录或解压目录的 engine\adb_tools\adb.exe；
+2. %APPDATA%\Better_WOA\adb\adb.exe；
+3. PATH 中的 adb；
+4. 找不到时返回裸命令 adb，并在日志中提示。
+
+「设置 → 设备与方案 → ADB 路径」的显式配置优先级最高；指定无效时会回退自动发现。
+用户级 adb 文件必须非空。程序只读取该目录，不会自动创建或修改其中的文件。
+
+三、用户数据与卸载
+------------------
+- 配置、机场档与日志位于 %APPDATA%\Better_WOA，不随程序升级覆盖。
+- 卸载会删除程序文件与开始菜单、桌面快捷方式，但默认保留用户数据。
+- %APPDATA%\Better_WOA\adb 中的 adb 文件也会保留，不会被卸载删除。
+- 如需彻底清理，请先退出程序，再自行确认并删除上述用户数据目录。
+
+四、运行前检查
+--------------
+1. 启动 MuMu 模拟器或安卓设备，把游戏开到主界面。
+2. 首次使用可运行 tools\nemu_ipc_probe.py 自检（需要 Python 时用 runtime\python.exe）。
+3. 在设置页选择设备与截图方案，然后在总览页启动。
+4. 若提示缺少 VCRUNTIME140.dll / MSVCP140.dll，请安装微软 VC++ 2015-2022 运行库。
+
+五、许可
+--------
+Better_WOA 采用 GPL-3.0，完整许可可在安装器许可页查看，或参见源码仓库 LICENSE 文件。

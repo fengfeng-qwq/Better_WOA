@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.12.0.schema.json
+# Winget singleton 清单模板：提交前替换版本、下载 URL 与实际安装器 SHA-256。
+PackageIdentifier: BetterWOA.Better_WOA
+PackageVersion: 1.0.0
+PackageLocale: en-US
+ManifestType: singleton
+ManifestVersion: 1.12.0
+Publisher: Better_WOA Contributors
+PackageName: Better_WOA
+License: GPL-3.0-only
+ShortDescription: World of Airports 桌面自动化助手
+InstallerType: inno
+InstallModes:
+  - silent
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://example.invalid/releases/Better_WOA-1.0.0-win-x64-setup.exe
+    InstallerSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    InstallerSwitches:
+      Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+      SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Google.PlatformTools

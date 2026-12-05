@@ -1,0 +1,30 @@
+name: Bug 报告
+description: 报告可复现的问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "请勿提交账号、令牌、密码或安全漏洞细节；安全问题请走 Private Vulnerability Reporting。"
+  - type: input
+    id: version
+    attributes:
+      label: Better_WOA 版本与提交号
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows、MuMu 与游戏版本
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 请先删除账号、令牌和其他个人信息。

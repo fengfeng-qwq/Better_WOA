@@ -1,0 +1,100 @@
+name: 测试（不碰设备）
+
+# 每次 push 到 main、每个 PR、以及 tag 打包流程复用本工作流时运行。
+# build-verify-package.yml 在 push main、手动与 tag 触发时都出包；tag 会先复用这里。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # 前端与桥两边都是 Windows 路径语义（反斜杠、%APPDATA%、PowerShell 探针），
+    # 用 ubuntu 省不了几分钟，换来的是假绿或假红。
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A/B 基线已迁到 bridge/fixtures/history，不再依赖旧提交对象，浅历史也跑得动。
+          # 全历史暂时保留只为排查方便；不是测试的硬要求，将来可改回默认 depth 1。
+          fetch-depth: 0
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'   # 与 build-verify-package.yml、本机验证版本一致
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装器离线契约测试
+        shell: pwsh
+        run: python tools/test_installer_contract.py
+
+      - name: 发布元数据离线测试
+        shell: pwsh
+        run: python tools/test_release_metadata.py
+
+      - name: 建仓库根 .venv 并装引擎依赖
+        shell: pwsh
+        run: |
+          # 装到仓库根的 .venv，而不是 runner 自带 python：前端那几条真桥/假桥用例
+          # 和生产代码都按 `app/test/interpreter.dart` 的约定去这里找解释器。
+          # run 114357087149 那三条红（假桥没起来 / 桥没起来）就是 CI 里没这东西。
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --no-warn-script-location -r requirements.txt
+          # 点名给前端用例兜底：WOA_PYTHON 优先于任何绝对路径兜底
+          "WOA_PYTHON=$((Resolve-Path '.venv\Scripts\python.exe').Path)" |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8NoBOM -Append
+
+      - name: Dart 静态检查
+        working-directory: app
+        run: flutter analyze --no-fatal-infos
+
+      - name: 前端测试
+        working-directory: app
+        run: flutter test
+
+      - name: 桥侧离线用例
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          # 照 RUNBOOK 的既有约定：每个 test_*.py 都是独立脚本，非零退出码即失败。
+          # 不用 pytest（venv 里没装，且这些文件不是 pytest 收集形式），
+          # 也不用 unittest discover（RUNBOOK 明确写了那条跑法是错的）。
+          # 失败那个用例要把自己的输出尾 60 行打进日志：上一版 `*> $null` 全吞了，
+          # 只剩退出码可猜，一个「帧不在就该 SKIP」的 bug 白查了一整轮。
+          $py = ".venv\Scripts\python.exe"   # 与 RUNBOOK 记的跑法同一个解释器
+          $logDir = Join-Path $env:RUNNER_TEMP "bridge_case_logs"
+          New-Item -ItemType Directory -Force $logDir | Out-Null
+          $fail = @()
+          foreach ($t in (Get-ChildItem bridge/test_*.py)) {
+            $log = Join-Path $logDir "$($t.BaseName).log"
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            & $py $t.FullName 2>&1 > $log
+            $rc = $LASTEXITCODE
+            # 负向用例留下的退出码会传染给整个 step，必须当场清零
+            $LASTEXITCODE = 0
+            $sw.Stop()
+            if ($rc -ne 0) {
+              $fail += "$($t.Name)=$rc/$($sw.ElapsedMilliseconds)ms"
+              "───── $($t.Name) 退出码 $rc（$($sw.ElapsedMilliseconds) ms）输出尾 60 行 ─────"
+              Get-Content $log -Tail 60
+            }
+          }
+          if ($fail.Count -gt 0) { throw "桥用例失败：$($fail -join ', ')" }
+          "桥用例全绿（退出码 0）"

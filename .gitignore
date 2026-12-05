@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/windows/flutter/ephemeral/
+*.iml
+app/.flutter-plugins*
+app/.packages
+
+# 引擎自带的 adb 二进制（8.5 MB），需要时从原仓库或 MuMu 安装目录取
+engine/adb_tools/
+
+# 运行产物
+*.log
+docs/burst_result.json
+docs/spike_matrix.json
+
+# 引擎跑起来才会生成的文件
+engine/woa_stats.csv
+engine/woa_stats.csv.lock
+engine/engine_stacks.txt
+
+# 离线测试与发布元数据测试的本地沙箱
+tmp/
+bridge/_staff_shortcut_test_*/
+bridge/_tower_shadow_test_*/

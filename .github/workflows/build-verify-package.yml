@@ -1,0 +1,388 @@
+name: 构建验证包
+
+# 每次 push 到 main、打 tag、以及手动触发都出验证包（WOA-verify-win64，14 天过期）。
+# tag 会先复用 ci.yml 的完整测试；任何 tag 通过后都生成版本化资产并创建草稿 Release，
+# beta tag 创建草稿 Prerelease，stable tag 创建草稿正式 Release，都需人工复核后 Publish。
+# push main 与手动运行不创建 Release。
+# 一条 run 只有一个同名验证 artifact，所以每个 commit 的包看各自那 run；界面上一行
+# 「版本 … · 提交 …」由下面的 GIT_SHA 注入，同版本号也能分得清是谁。
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    if: ${{ always() && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_stable: ${{ steps.version.outputs.is_stable }}
+      channel: ${{ steps.version.outputs.channel }}
+      is_tag: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验发布版本
+        id: version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: >-
+          python tools/release_metadata.py
+          --pubspec app/pubspec.yaml
+          --tag "$env:GITHUB_REF_NAME"
+          --validate-only
+          --github-output "$env:GITHUB_OUTPUT"
+
+      - name: 配置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'   # 与 app/pubspec.yaml 的 sdk ^3.13.5、本机验证版本一致
+          channel: stable
+          cache: true
+
+      - name: 算出注入用的版本串与提交号
+        shell: pwsh
+        run: |
+          # 界面上那行「版本 … · 提交 …」的值来自这里，真源仍然只有 pubspec 与 git。
+          # tag 构建复用校验步骤的输出；beta 后缀同时用于应用内显示与下载资产名。
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = "${{ steps.version.outputs.version }}"
+          } else {
+            $v = ((Select-String -Path app/pubspec.yaml -Pattern '^version:').Line -split '\s+')[1].Split('+')[0]
+          }
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8NoBOM -Append
+          "GIT_SHA=$sha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8NoBOM -Append
+          "注入 APP_VERSION=$v GIT_SHA=$sha"
+
+      - name: 构建前端
+        shell: pwsh
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release --dart-define=APP_VERSION=$env:APP_VERSION --dart-define=GIT_SHA=$env:GIT_SHA
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 组装便携 Python
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pkg | Out-Null
+          $src = Split-Path -Parent (Get-Command python).Source
+          Copy-Item -Recurse $src pkg/runtime
+          python -m pip install --no-warn-script-location --target pkg/runtime/Lib/site-packages -r requirements.txt
+
+      - name: 拉 OCR 模型
+        shell: pwsh
+        run: |
+          # 模型不进仓库（15MB），但验证包要带：来源 Hugging Face webnn/PP-OCRv4-ONNX（apache-2.0）。
+          # 逐个校 sha256，上游改文件就当场失败，绝不静默发一份不一样的模型。
+          #
+          # 只带 rec + keys，**不带 det**（ch_PP-OCRv4_det.onnx，4.7MB）：`TextOcr.missing()`
+          # 只校 REC_FILE + KEYS_FILE（core/textocr.py:72-76），全仓库代码零引用 det ——
+          # 这套识别的定位就是"已知 ROI 里的一行字"，没有检测那一步。接检测之前不进包。
+          $dst = "pkg/models/ppocrv4_onnx"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          $want = [ordered]@{
+            "ch_PP-OCRv4_rec.onnx"  = "06b3e6af6c59a1ba5d53790ed8c2e4b2de389870b6cf5a97f349f3412cb269c0"
+            "ch_PP-OCR_keys_v1.txt" = "28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7"
+          }
+          foreach ($k in $want.Keys) {
+            Invoke-WebRequest -MaximumRetryCount 3 `
+              -Uri "https://huggingface.co/webnn/PP-OCRv4-ONNX/resolve/main/$k" -OutFile "$dst/$k"
+            $got = (Get-FileHash -Algorithm SHA256 "$dst/$k").Hash.ToLower()
+            if ($got -ne $want[$k]) { throw "$k 校验失败：$got" }
+          }
+
+      - name: 组装包
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse engine pkg/engine
+          Copy-Item -Recurse bridge pkg/bridge
+          Copy-Item -Recurse tools  pkg/tools
+          # 必须带 -Recurse：不带时 PowerShell 的 `src\*` 只拷文件、整个目录会被丢掉，
+          # 实测 Release 那 15 个文件只进去 5 个，data/（app.so + flutter_assets）
+          # 全没了 —— 发出去的 exe 双击没反应，就是栽在这里。
+          Copy-Item -Recurse app/build/windows/x64/runner/Release/* pkg/
+          Get-ChildItem -Recurse pkg -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          Copy-Item packaging/使用说明.txt pkg/
+
+      - name: 自检（不碰设备）
+        shell: pwsh
+        run: |
+          pkg\runtime\python.exe -c "import sys, numpy, cv2, onnxruntime, lxml, adbutils, uiautomator2; print(sys.version.split()[0], 'deps ok')"
+          pkg\runtime\python.exe -c "import sys; sys.path.insert(0, 'pkg/engine'); import nemu_ipc, emulator_discovery, adb_controller; print('engine import ok', nemu_ipc.find_ipc_dlls(r'C:\nonexistent'))"
+          # 包里的 OCR 必须真能建会话（模型由上一步按 sha256 校验收货）
+          pkg\runtime\python.exe -c "import os, sys; os.environ['WOA_MODEL_DIR']=r'pkg/models/ppocrv4_onnx'; sys.path.insert(0, 'pkg/engine'); from core.textocr import TextOcr; t=TextOcr(); m=t.missing(); print('ocr missing:', m); assert t.available(), m"
+          # 包体清单：少任何一个都直接失败。上一版只查了 exe 和 python.exe，
+          # 结果 data/（Flutter 的 Dart 产物与资源）整个漏掉也照样"自检通过"。
+          $must = @(
+            "pkg/woa_better.exe", "pkg/flutter_windows.dll",
+            "pkg/data/app.so", "pkg/data/icudtl.dat",
+            "pkg/data/flutter_assets/FontManifest.json", "pkg/data/flutter_assets/AssetManifest.bin",
+            "pkg/runtime/python.exe", "pkg/runtime/Lib/site-packages/numpy",
+            "pkg/bridge/bridge.py", "pkg/engine/main_adb.py", "pkg/engine/icon/tower_1.png",
+            "pkg/models/ppocrv4_onnx/ch_PP-OCRv4_rec.onnx", "pkg/models/ppocrv4_onnx/ch_PP-OCR_keys_v1.txt",
+            "pkg/tools/nemu_ipc_probe.py", "pkg/使用说明.txt"
+          )
+          $miss = @($must | Where-Object { -not (Test-Path $_) })
+          if ($miss.Count -gt 0) { throw "包里缺这些：$($miss -join ', ')" }
+          $n = (Get-ChildItem -Recurse -File pkg | Measure-Object).Count
+          "包内文件数：$n（Release 那层应有 15 个）"
+          if ($n -lt 4000) { throw "包内只有 $n 个文件，明显不完整（便携 Python 一项就几千）" }
+          # 探针曾在 runner 的 cp1252 控制台上因中文帮助崩过一次，这里强制复现钉住
+          $env:PYTHONIOENCODING = 'cp1252'
+          pkg\runtime\python.exe pkg\tools\nemu_ipc_probe.py --help
+          $helpRc = $LASTEXITCODE
+          $LASTEXITCODE = 0
+          if ($helpRc -ne 0) { throw "探针 --help 在 cp1252 下退出码 $helpRc" }
+          # 没有安装目录时必须干净地报错退出 1（预期失败；取完码要清零，否则 step 本身会被判失败）
+          pkg\runtime\python.exe pkg\tools\nemu_ipc_probe.py --path C:\no_such_mumu --serial 127.0.0.1:16384
+          $probeRc = $LASTEXITCODE
+          $LASTEXITCODE = 0
+          if ($probeRc -ne 1) { throw "探针找不到安装目录时应退出 1，实得 $probeRc" }
+          Remove-Item Env:PYTHONIOENCODING
+          $LASTEXITCODE = 0
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zipPath = "$PWD\WOA-verify-win64.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          # 不用 Compress-Archive：本机实测它在含便携 Python 的包上直接抛
+          # CompressArchiveUnauthorizedAccessError 且一个文件都不生成（深层路径诱因）。
+          # 也不用 CreateFromDirectory：它在 Windows 写的是反斜杠条目名（data\app.so），
+          # 7-Zip / macOS 解压会把反斜杠当成文件名的一部分。这里逐条写正斜杠名。
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $root = (Resolve-Path "$PWD\pkg").Path
+          $fs = [IO.File]::Create($zipPath)
+          $arc = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+          Get-ChildItem -Recurse -File $root | ForEach-Object {
+            $rel = $_.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+              $arc, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+          }
+          $arc.Dispose(); $fs.Dispose()
+          # zip 里面再点一次名：包外清单过了、压完却少了东西是另一种翻车方式
+          $z = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          $names = @($z.Entries | ForEach-Object { $_.FullName })
+          $z.Dispose()
+          $need = @('woa_better.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat',
+                    'data/flutter_assets/FontManifest.json', 'runtime/python.exe',
+                    'bridge/bridge.py', 'engine/main_adb.py', '使用说明.txt')
+          $miss = @($need | Where-Object { $names -notcontains $_ })
+          if ($miss.Count) { throw "zip 里缺：$($miss -join ', ')" }
+          'zip 内条目 {0} 个，{1:N1} MB' -f $names.Count, ((Get-Item $zipPath).Length / 1MB)
+
+      - name: 编译安装器
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) { throw "找不到 Inno Setup 编译器 ISCC.exe" }
+          $out = Join-Path $PWD "installer_assets"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSourceDir=$PWD\pkg" "/O$out" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败：$LASTEXITCODE" }
+          $setup = Join-Path $out "Better_WOA-$env:APP_VERSION-win-x64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "安装器未生成：$setup" }
+          if ((Get-Item $setup).Length -le 1MB) { throw "安装器异常偏小：$setup" }
+
+      - name: 静默安装与升级烟测
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP "woa-install-test"
+          $log = Join-Path $env:RUNNER_TEMP "woa-install.log"
+          $upgradeLog = Join-Path $env:RUNNER_TEMP "woa-upgrade.log"
+          $setup = Join-Path $PWD "installer_assets\Better_WOA-$env:APP_VERSION-win-x64-setup.exe"
+          $dataDir = Join-Path $env:APPDATA "Better_WOA"
+          $adbDir = Join-Path $dataDir "adb"
+          $sentinel = Join-Path $dataDir "installer-upgrade-sentinel.txt"
+          $userAdb = Join-Path $adbDir "adb.exe"
+          $expectedSentinelHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]](9, 8, 7, 6)))
+          $expectedAdbHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]](1, 2, 3, 4)))
+          New-Item -ItemType Directory -Force $adbDir | Out-Null
+          [IO.File]::WriteAllBytes($userAdb, [byte[]](1, 2, 3, 4))
+          $switchArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$dir")
+          $installArgs = $switchArgs + "/LOG=$log"
+          $process = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "静默安装失败：$($process.ExitCode)" }
+          $must = @(
+            "$dir\woa_better.exe", "$dir\runtime\python.exe", "$dir\bridge\bridge.py",
+            "$dir\engine\main_adb.py", "$dir\models\ppocrv4_onnx\ch_PP-OCRv4_rec.onnx",
+            "$dir\unins000.exe"
+          )
+          $miss = @($must | Where-Object { -not (Test-Path $_) })
+          if ($miss.Count) { throw "安装后缺文件：$($miss -join ', ')" }
+          $entry = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall |
+            Get-ItemProperty | Where-Object DisplayName -eq 'Better_WOA')
+          if ($entry.Count -ne 1) { throw "应用和功能中 Better_WOA 条目数：$($entry.Count)" }
+          if ($entry[0].Publisher -ne 'Better_WOA Contributors') { throw "发布者不匹配：$($entry[0].Publisher)" }
+          if ($entry[0].DisplayVersion -ne $env:APP_VERSION) { throw "版本不匹配：$($entry[0].DisplayVersion)" }
+          [IO.File]::WriteAllBytes($sentinel, [byte[]](9, 8, 7, 6))
+          $sourceBridgeHash = (Get-FileHash -Algorithm SHA256 "pkg\bridge\bridge.py").Hash
+          Add-Content -LiteralPath "$dir\bridge\bridge.py" -Value "`n# installer-upgrade-test" -Encoding utf8
+          $mutatedBridgeHash = (Get-FileHash -Algorithm SHA256 "$dir\bridge\bridge.py").Hash
+          if ($mutatedBridgeHash -eq $sourceBridgeHash) { throw "升级前测试文件未被修改，哈希对照无效" }
+          $upgradeArgs = $switchArgs + "/LOG=$upgradeLog"
+          $process = Start-Process -FilePath $setup -ArgumentList $upgradeArgs -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "静默升级失败：$($process.ExitCode)" }
+          $sentinelHash = (Get-FileHash -Algorithm SHA256 $sentinel).Hash
+          if ($sentinelHash -ne $expectedSentinelHash) { throw "升级改写了用户哨兵文件" }
+          $adbHash = (Get-FileHash -Algorithm SHA256 $userAdb).Hash
+          if ($adbHash -ne $expectedAdbHash) { throw "升级改写了用户级 adb" }
+          if ((Get-FileHash -Algorithm SHA256 "$dir\bridge\bridge.py").Hash -ne $sourceBridgeHash) { throw "升级后 bridge.py 哈希未恢复为源文件" }
+          if (-not (Test-Path "$dir\woa_better.exe")) { throw "升级后程序文件缺失" }
+          $entry = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall |
+            Get-ItemProperty | Where-Object DisplayName -eq 'Better_WOA')
+          if ($entry.Count -ne 1) { throw "升级后应用和功能中 Better_WOA 条目数：$($entry.Count)" }
+          if ($entry[0].Publisher -ne 'Better_WOA Contributors') { throw "升级后发布者不匹配：$($entry[0].Publisher)" }
+          if ($entry[0].DisplayVersion -ne $env:APP_VERSION) { throw "升级后版本不匹配：$($entry[0].DisplayVersion)" }
+          "静默安装与覆盖升级通过：$dir"
+
+      - name: 静默卸载烟测
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP "woa-install-test"
+          $log = Join-Path $env:RUNNER_TEMP "woa-uninstall.log"
+          $dataDir = Join-Path $env:APPDATA "Better_WOA"
+          $sentinelHash = (Get-FileHash -Algorithm SHA256 "$dataDir\installer-upgrade-sentinel.txt").Hash
+          $adbHash = (Get-FileHash -Algorithm SHA256 "$dataDir\adb\adb.exe").Hash
+          $uninstallArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$log")
+          $process = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList $uninstallArgs -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "静默卸载失败：$($process.ExitCode)" }
+          if (Test-Path "$dir\woa_better.exe") { throw "卸载后程序文件仍在" }
+          if (Test-Path "$dir\unins000.exe") { throw "卸载后卸载器仍在" }
+          $programs = [Environment]::GetFolderPath('Programs')
+          if (Test-Path "$programs\Better_WOA") { throw "卸载后开始菜单目录仍在" }
+          if ((Get-FileHash -Algorithm SHA256 "$dataDir\installer-upgrade-sentinel.txt").Hash -ne $sentinelHash) { throw "卸载改写了用户哨兵文件" }
+          if ((Get-FileHash -Algorithm SHA256 "$dataDir\adb\adb.exe").Hash -ne $adbHash) { throw "卸载改写了用户级 adb" }
+          "静默卸载通过，用户数据与用户级 adb 已保留"
+
+      - name: 准备发布资产
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "${{ steps.version.outputs.version }}"
+          $assetName = "Better_WOA-$version-win-x64.zip"
+          New-Item -ItemType Directory -Force release_assets | Out-Null
+          Copy-Item -LiteralPath "WOA-verify-win64.zip" -Destination "release_assets/$assetName"
+          $setupName = "Better_WOA-$version-win-x64-setup.exe"
+          Copy-Item -LiteralPath "installer_assets/$setupName" -Destination "release_assets/$setupName"
+          python tools/release_metadata.py `
+            --pubspec app/pubspec.yaml `
+            --tag "$env:GITHUB_REF_NAME" `
+            --zip "release_assets/$assetName" `
+            --installer "release_assets/$setupName" `
+            --commit "$env:GITHUB_SHA" `
+            --output-dir release_assets
+          if ($LASTEXITCODE -ne 0) { throw "发布元数据生成失败" }
+          $must = @($assetName, $setupName, 'SHA256SUMS.txt', 'release.json', 'installer.json')
+          $miss = @($must | Where-Object { -not (Test-Path "release_assets/$_") })
+          if ($miss.Count) { throw "发布资产缺文件：$($miss -join ', ')" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOA-installer-win64
+          path: installer_assets/Better_WOA-*-win-x64-setup.exe
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOA-verify-win64
+          path: WOA-verify-win64.zip
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: WOA-release-assets
+          path: release_assets/*
+          retention-days: 14
+
+  release:
+    needs: build
+    if: needs.build.outputs.is_tag == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WOA-release-assets
+          path: release_assets
+
+      - name: 生成发布说明
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
+        run: |
+          if [ "$CHANNEL" = "beta" ]; then
+            cat > release-notes.md <<EOF
+          # Better_WOA ${VERSION}
+
+          首个公开测试版，提供 Windows x64 安装器与便携 ZIP。
+
+          ## 已知限制
+
+          - 这是公开测试版，不代表稳定版质量。
+          - 安装器与可执行文件未签名，Windows 可能显示未知发布者或 SmartScreen 提示。
+          - 没有自动更新器，需要手动下载新版。
+          - 当前确认环境为 MuMu 6.8.8.0 + World of Airports 3.7.3；其他组合尚未逐一验证。
+          - 本版暂不提交 Winget。
+
+          ## 校验与反馈
+
+          请使用 SHA256SUMS.txt 校验下载文件。普通问题请提交 Issue；安全问题请使用 Private Vulnerability Reporting。
+
+          ## 升级与卸载
+
+          - 升级：退出 Better_WOA 后运行新版安装器，程序文件原地覆盖，用户数据保留。
+          - 卸载：从 Windows「应用和功能」卸载；用户数据与 \`%APPDATA%\Better_WOA\adb\` 默认保留。
+          EOF
+          else
+            cat > release-notes.md <<EOF
+          # Better_WOA ${VERSION}
+
+          Windows x64 正式版本。请使用 SHA256SUMS.txt 校验下载文件。
+          EOF
+          fi
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Better_WOA ${{ needs.build.outputs.version }}
+          draft: true
+          prerelease: ${{ needs.build.outputs.channel == 'beta' }}
+          body_path: release-notes.md
+          fail_on_unmatched_files: true
+          files: release_assets/*
