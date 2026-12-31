@@ -34,7 +34,7 @@ SANDBOX_ROOT = os.path.join(TMP, "airport_test")
 FRAMES_DIR = os.path.join(TMP, "airport_probe")
 os.environ["WOA_DATA_DIR"] = ""
 import bridge  # noqa: E402
-from core.airport_id import (AirportStore, read_airport, REGION_AIRPORT_CODE,  # noqa: E402
+from core.airport_id import (AirportStore, read_airport, REGION_AIRPORT_CODE_LEGACY as ROI,  # noqa: E402
                              CODE_RE)
 from core.textocr import TextOcr  # noqa: E402
 from main_adb import WoaBot  # noqa: E402
@@ -94,10 +94,10 @@ for text, want in [("ZRH", "ZRH"), ("HKG", "HKG"), ("INN", "INN"),
                    ("7RH", None), ("f", None), ("fe", None), ("ZRH 432", None),
                    ("", None)]:
     o = FakeOcr(text=text)
-    code, conf, raw = read_airport(o, object(), REGION_AIRPORT_CODE)
+    code, conf, raw = read_airport(o, object(), ROI)
     check(code == want, "%r → %r（实得 %r）" % (text, want, code))
     check(raw == text.strip(), "%r 的原始文本要一起交回（实得 %r）" % (text, raw))
-    check(o.pads == [2] and o.rois == [REGION_AIRPORT_CODE],
+    check(o.pads == [2] and o.rois == [ROI],
           "必须按 pad=2 和徽章 ROI 去读（实得 pad=%r roi=%r）" % (o.pads, o.rois))
 check(read_airport(None, object())[0] is None, "没有 ocr 时返回 None 而不是抛")
 check(read_airport(FakeOcr(), None)[0] is None, "没有帧时返回 None 而不是抛")
@@ -113,14 +113,14 @@ if real.missing() is not None or not all(v is not None for v in shots.values()):
     check(True, "缺依赖不算失败")
 else:
     for want, im in sorted(shots.items()):
-        code, conf, raw = read_airport(real, im, REGION_AIRPORT_CODE)
+        code, conf, raw = read_airport(real, im, ROI)
         check(code == want, "真帧应读出 %s（实得 %r conf %.2f）" % (want, code, conf))
-    ncode, nconf, nraw = read_airport(real, neg, REGION_AIRPORT_CODE)
+    ncode, nconf, nraw = read_airport(real, neg, ROI)
     check(ncode is None, "非主界面帧（读到 %r）必须判成认不出来，实得 %r" % (nraw, ncode))
-    p2 = read_airport(real, shots["ZRH"], REGION_AIRPORT_CODE, pad=2)[0]
-    p6 = read_airport(real, shots["ZRH"], REGION_AIRPORT_CODE, pad=6)[0]
+    p2 = read_airport(real, shots["ZRH"], ROI, pad=2)[0]
+    p6 = read_airport(real, shots["ZRH"], ROI, pad=6)[0]
     print("     pad 对照：pad=0 %r / pad=2 %r / pad=6 %r（21 张真帧上三者一致）"
-          % (read_airport(real, shots["ZRH"], REGION_AIRPORT_CODE, pad=0)[0], p2, p6))
+          % (read_airport(real, shots["ZRH"], ROI, pad=0)[0], p2, p6))
     check(p2 == p6 == "ZRH", "pad 从 2 放到 6 不许改变结论（否则护栏是假的）")
 
 print("=== 3) AirportStore：坏文件不许拖死引擎，写盘只动自己那部分")

@@ -4,26 +4,26 @@
 两块东西放在一起，是因为它们回答的是同一个问题（"现在在哪个机场"），只是一个是
 看出来的、一个是记下来的。
 
-识别口径（全部来自 2026-10-17 的实地量测，见 tmp/airport_probe/findings.md §1）：
+识别口径：
 
-* ROI = (155, 27, 47, 26)。四边余量 ≥4px，框内没有等级/温度/星星/XP 条。
-* pad 取 2：ROI 自己已经留了 ≥4px，再外扩就会把 x 134..154 的国旗圆盘拉进裁片。
-  实测 pad=0/2/6 在 21 张真帧（ZRH 16 / HKG 3 / INN 2）上结果完全一致，所以这是
-  留余量的选择，不是修过什么 bug —— 别把它当护栏删掉，圆盘里的白十字是合法白字。
-* 读不出来（非 3 个大写字母）就**保持当前档、只记一行日志**，绝不猜。切错的代价是
-  把另一个机场的覆盖键打到正在跑的架次上。同一批真帧里另外 63 张非主界面的帧，
-  这块 ROI 交回 'f' / 'fe'，全被形状判据挡掉。
+* 旧界面（≤3.7.x，2026-10-17，见 tmp/airport_probe/findings.md §1）：ROI = (155, 27, 47, 26)。
+  新界面（3.9.0）：三字码右移到 x≈223..258，新 ROI = (221, 27, 42, 26)，旧 ROI 在新版读
+  空串。两版几何不兼容，旧 ROI 留作回退。
+* pad 取 2：ROI 自己留了 ≥4px，再外扩会把国旗圆盘（旧）或白色温度数（新）拉进裁片。
+* 读不出来（非 3 个大写字母）就保持当前档、只记一行日志，绝不猜。同一批真帧里另外
+  63 张非主界面帧，旧 ROI 交回 'f' / 'fe'，全被形状判据挡掉。
 
 存储口径：`airports.json` 只存三字码、备注和覆盖键，不存截图。写盘照 config.json
-那条规矩 —— 临时文件 + os.replace，且只改自己那部分，绝不整份覆盖。
+规矩，临时文件 + os.replace，只改自己那部分。
 """
 import json
 import os
 import re
 
-#: 主界面左上角徽章三字码（x, y, w, h）。findings §1 的最终建议值。
-REGION_AIRPORT_CODE = (155, 27, 47, 26)
-
+#: 新界面（3.9.0 起）左上角三字码 ROI；旧界面（≤3.7.x）徽章 ROI 作回退；阶梯 = 新→旧。
+REGION_AIRPORT_CODE = (221, 27, 42, 26)
+REGION_AIRPORT_CODE_LEGACY = (155, 27, 47, 26)
+AIRPORT_CODE_ROIS = (REGION_AIRPORT_CODE, REGION_AIRPORT_CODE_LEGACY)
 #: 认机场的节拍。30s 是一次识别 28ms 的近千倍余量，再快只是白烧 CPU。
 AIRPORT_CHECK_SEC = 30.0
 
@@ -70,14 +70,22 @@ def read_airport(ocr, frame, roi=REGION_AIRPORT_CODE, pad=2):
     第三个值留着是为了日志能说出"到底读成了什么"。只报"没认出来"的话，下一次还是
     不知道该改 ROI 还是该改判据 —— 真机上 'ZRH' 和 '7RH' 是两种完全不同的修法。
 
+    `roi` 可以是单个 ROI 元组，也可以是 ROI 阶梯（逐项 4 元组），按顺序试、先读出
+    合法三字码的为准（新版 3.9.0 与旧版 ≤3.7.x 位置不兼容）。
+
     `ocr` 由调用方给（引擎自己那一份 TextOcr）。刻意不在模块里建单例：那样引擎的
     `self.textocr` 和这里这份就是两个 15MB 会话，而 T6 刚刚花力气把"只加载一份"钉死。
     """
     if ocr is None or frame is None:
         return None, 0.0, ""
-    text, conf = ocr.read_text(frame, roi, pad=pad)
-    s = (text or "").strip()
-    return (s if CODE_RE.match(s) else None), conf, s
+    rois = roi if isinstance(roi[0], (tuple, list)) else (roi,)
+    text, conf = "", 0.0
+    for r in rois:
+        text, conf = ocr.read_text(frame, r, pad=pad)
+        s = (text or "").strip()
+        if CODE_RE.match(s):
+            return s, conf, s
+    return None, conf, (text or "").strip()
 
 
 def default_path(config_dir):

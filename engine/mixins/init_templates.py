@@ -10,6 +10,7 @@ _init_no_takeoff_errors → _init_scan_templates` 依次调用，跑完的效果
 from adb_controller import read_image_safe
 from core import SIDEBAR_CATEGORIES
 from core.airport_id import AIRPORT_CHECK_SEC
+from core.airport_id import AIRPORT_CODE_ROIS
 from core.airport_id import REGION_AIRPORT_CODE
 from core.schedule import RotationPlan
 from core.textocr import TextOcr
@@ -153,6 +154,8 @@ class BotInitTemplatesMixin:
     def _init_scan_templates(self, log_callback=None, config_callback=None, instance_id=1):
         """_init_scan_templates 的属性初始化（原 __init__ 片段，顺序照搬）。"""
         self.REGION_AIRPORT_CODE = REGION_AIRPORT_CODE
+        # 新版 3.9.0 的码位置在前、旧版徽章兜底 —— 传整个阶梯给 read_airport
+        self.AIRPORT_CODE_ROIS = AIRPORT_CODE_ROIS
         # T8 机场轮转。计划对象只由 set_airport_rotation 整体替换、主循环只读不写，
         # 所以 RPC 线程改配置和主循环问 due() 之间不用锁：换引用是原子的，两边都不
         # 往同一个实例里塞字段。

@@ -45,7 +45,9 @@ class BotAirportSwitchMixin:
             frame = self.adb.get_screenshot()
             if frame is None:
                 return
-        code, conf, raw = read_airport(self.textocr, frame, self.REGION_AIRPORT_CODE)
+        code, conf, raw = read_airport(self.textocr, frame,
+                                       getattr(self, "AIRPORT_CODE_ROIS",
+                                               self.REGION_AIRPORT_CODE))
         if not code:
             self.log("🔬 [机场] 三字码没认出来（读到 %r conf %.2f），保持 %s 档"
                      % (raw, conf, self.airport_current or "无档"))
