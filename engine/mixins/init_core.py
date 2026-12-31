@@ -82,7 +82,7 @@ class BotInitCoreMixin:
         # 坐标基于逻辑分辨率 1600x900（引擎会对任意截图归一化后再匹配）
         self.ROUTE_TABS_ROI = (612, 794, 350, 94)
         self.ROUTE_TABS_THRESHOLD = 0.85
-        self.ROUTE_DOCK_ROI = (525, 769, 525, 112)
+        self.ROUTE_DOCK_ROI = (503, 769, 560, 112)
         self.ROUTE_DOCK_THRESHOLD = 0.85
         self.ROUTE_BACK_X = 59
         self.ROUTE_BACK_Y = 55
@@ -139,7 +139,16 @@ class BotInitCoreMixin:
         self.enable_auto_delay = False
         self._delay_fail_streak = 0
         self.DELAY_FAIL_LIMIT = 5   # 连续失败这么多轮就自动关开关，避免无限重试烧银币
-        self.TOWER_CHECK_POINTS = [(656, 809), (634, 831), (634, 809), (656, 830)]
+        # 塔台四个控制器的状态检测点：WoA 3.9.0 起底部 dock 整体左移 38px。
+        # 两套并存，_tower_layout 由 _is_tower_icon_visible 探测得到。
+        self.TOWER_CHECK_POINTS = [(618, 809), (596, 831), (596, 809), (618, 830)]
+        self.TOWER_CHECK_POINTS_LEGACY = [(656, 809), (634, 831), (634, 809), (656, 830)]
+        self.TOWER_LAYOUT = 'new'
+        # 塔台按钮点击坐标（打开塔台菜单）：新版左移，旧版原值
+        self.TOWER_BTN_POS = (537, 820)
+        self.TOWER_BTN_POS_LEGACY = (577, 822)
+        # 塔台图标 ROI：新版 dock 第一格（503..572） → 旧版（549..602）
+        self.TOWER_ICON_ROI_LEGACY = (549, 794, 53, 55)
         # BGR: 红(需延时) 绿(无需延时) 灰(塔台关闭)
         self.TOWER_RED_BGR = (110, 112, 251)
         self.TOWER_GREEN_BGR = (153, 219, 94)
@@ -188,8 +197,8 @@ class BotInitCoreMixin:
         self.DELAY_SLIDER_Y = 719
         self.DELAY_SLIDER_KNOB_ROI = (460, 685, 580, 70)
         self.DELAY_DURATION_OCR_REGION = (455, 638, 280, 44)
-        # 塔台图标 ROI 区域 (x, y, w, h)
-        self.TOWER_ICON_ROI = (549, 794, 53, 55)
+        # 塔台图标 ROI 区域 (x, y, w, h)：新版 dock 第一格（WoA 3.9.0 左移 38px）
+        self.TOWER_ICON_ROI = (503, 794, 69, 55)
         # 塔台是否曾经开启过（用于"塔台关闭筛选全部"功能）
         self._tower_was_active = False
         # 塔台关闭后强制模式1（仅在塔台从开启变为关闭时触发）

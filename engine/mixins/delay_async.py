@@ -256,7 +256,7 @@ class BotDelayAsyncMixin:
             return False
 
         is_triggered = False
-        for (x, y) in self.TOWER_CHECK_POINTS:
+        for (x, y) in self._tower_check_points():
             try:
                 b, g, r = screen[y, x]
                 if self._is_point_red(int(b), int(g), int(r)):
