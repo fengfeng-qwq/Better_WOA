@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:woa_better/protocol/engine_client.dart';
 
 void main() {
-  test('普通用户隐藏清单中的九类诊断日志', () {
+  test('普通用户隐藏清单中的诊断日志', () {
     final policy = LogVisibilityPolicy();
     const hidden = <String>[
       '>>> [RPC] #12 config.apply {"auto_delay_enabled":true}',
@@ -16,6 +16,8 @@ void main() {
       '🔬 [轮转] 换机场：塔台状态已清零，8s 后按新机场重读',
       '[统计] 已跨 0 点，将统计写入 CSV',
       '保存统计数据失败: disk full',
+      '📊 [OCR双跑] 100 次：一致 100 不一致 0 只有模板 0 只有onnx 0 '
+          'onnx读不出 0（失败率 0.0%，目标<10%）两边都读不出 0｜均耗时 33ms',
     ];
     for (final line in hidden) {
       expect(policy.shouldShow(line), isFalse, reason: line);

@@ -48,6 +48,7 @@ class LogVisibilityPolicy {
     '换机场：塔台状态已清零',        // L75 换机场状态重置
     '已跨 0 点',                  // L90 跨日统计落盘
     '保存统计数据失败',             // L90 跨日统计落盘
+    '[OCR双跑]',                  // OCR 双跑对账汇总（开发者诊断）
   ];
 
   bool shouldShow(String text) {
