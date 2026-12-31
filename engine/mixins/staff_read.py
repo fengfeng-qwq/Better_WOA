@@ -79,26 +79,37 @@ class BotStaffReadMixin:
 
     def _staff_ladder(self, screen_image):
         deadline = time.time() + 0.9
-        for region in self._iter_region_fallbacks(self.REGION_GLOBAL_STAFF, pad_x=18, pad_y=10):
-            text = self.ocr.recognize_number(region, mode='global', screen_image=screen_image)
-            if text:
-                result = self.ocr.parse_staff_count(text)
-                if result:
-                    used, total, avail = result
-                    if total > self.STAFF_TOTAL_SANITY:
-                        # parse_staff_count 把 '/' 后面的所有数字并成一个数，所以数字模板多吞
-                        # 一位（邻居胶囊/滚动中的半个字）就交回 '68/714' → 可用 646。这个数是
-                        # 直接进判定的：10-17 00:58:43 可用地勤 6 -> 646 -> 6（1s 后回头）。
-                        # 71 与 714 之间没有结构可分，只能按合理性拦一道，拦下就换下一区。
-                        # 用 🔬 不用 ⚠️ —— log() 把任何含 ⚠️ 的行计入防卡死的连续告警数，
-                        # 这一条只是读数体检，不该有资格触发紧急领奖恢复。
-                        self.log("🔬 [地勤读数可疑] %r → 用%d/总%d，本来会被当成可用 %d 用掉"
-                                 "（上限 %d），换下一区"
-                                 % (text, used, total, avail, self.STAFF_TOTAL_SANITY))
-                    else:
-                        return avail
-            if time.time() >= deadline:
-                return None
+        # 新旧两版的顶栏地勤胶囊位置不同（WoA 3.9.0 右移）：主区在前、旧区兜底。
+        # 只在真帧（有 .shape）上才进入旧区：单测用 object() 当屏幕，_staff_regions 的
+        # 双区会让「6 个回退区」的既有计数契约翻倍。
+        has_frame = bool(getattr(screen_image, 'shape', None))
+        bases = [self.REGION_GLOBAL_STAFF]
+        if has_frame:
+            legacy = getattr(self, 'REGION_GLOBAL_STAFF_LEGACY', None)
+            if legacy is not None and legacy not in bases:
+                bases.append(legacy)
+        for base in bases:
+            for region in self._iter_region_fallbacks(base, pad_x=18, pad_y=10):
+                text = self.ocr.recognize_number(region, mode='global', screen_image=screen_image)
+                if text:
+                    result = self.ocr.parse_staff_count(text)
+                    if result:
+                        used, total, avail = result
+                        if total > self.STAFF_TOTAL_SANITY:
+                            # parse_staff_count 把 '/' 后面的所有数字并成一个数，所以数字模板多吞
+                            # 一位（邻居胶囊/滚动中的半个字）就交回 '68/714' → 可用 646。这个数是
+                            # 直接进判定的：10-17 00:58:43 可用地勤 6 -> 646 -> 6（1s 后回头）。
+                            # 71 与 714 之间没有结构可分，只能按合理性拦一道，拦下就换下一区。
+                            # 用 🔬 不用 ⚠️ —— log() 把任何含 ⚠️ 的行计入防卡死的连续告警数，
+                            # 这一条只是读数体检，不该有资格触发紧急领奖恢复。
+                            self.log("🔬 [地勤读数可疑] %r → 用%d/总%d，本来会被当成可用 %d 用掉"
+                                     "（上限 %d），换下一区"
+                                     % (text, used, total, avail, self.STAFF_TOTAL_SANITY))
+                        else:
+                            self._staff_last_region = base
+                            return avail
+                if time.time() >= deadline:
+                    return None
         return None
 
     def _parse_staff_val(self, text):
@@ -211,14 +222,30 @@ class BotStaffReadMixin:
         except Exception:
             pass
 
+    def _staff_regions(self):
+        """地勤胶囊候选区：新界面主区在前、旧界面徽章兜底（去 None/重复）。"""
+        out = []
+        for r in (self.REGION_GLOBAL_STAFF,
+                  getattr(self, 'REGION_GLOBAL_STAFF_LEGACY', None)):
+            if r is not None and r not in out:
+                out.append(r)
+        return out
+
     def _staff_onnx_read(self, frame):
-        """地勤胶囊的 ONNX 单读：主区 +6px，与影子同一块 crop。
+        """地勤胶囊的 ONNX 单读：按「新主区 → 旧区」阶梯各 +6px 读一遍。
 
         解析一律走 `_parse_staff_val` —— 分子/分母各 ≤3 位、分母后面还跟数字就算含糊、
         总数还要过 STAFF_TOTAL_SANITY。这套口径对 ONNX 同样生效：'68/714' 这种串在谁
-        名下读出来都一样是含糊串，不能因为换了识别器就把 646 当可用人数放过去。"""
-        text, conf = self.textocr.read_text(frame, self.REGION_GLOBAL_STAFF, pad=6)
-        return self._parse_staff_val(text), conf, text or ""
+        名下读出来都一样是含糊串，不能因为换了识别器就把 646 当可用人数放过去。
+        返回 (值, 置信度, 文本) 与旧签名一致；阶梯全空手时返回最后一个区读到的结果。"""
+        val, conf, text = None, 0.0, ""
+        for region in self._staff_regions():
+            text, conf = self.textocr.read_text(frame, region, pad=6)
+            val = self._parse_staff_val(text)
+            if val is not None and conf >= CONF_THRESHOLD:
+                self._staff_last_region = region
+                return val, conf, text or ""
+        return val, conf, text or ""
 
     def check_global_staff(self, screen_image=None):
         """读全局可用地勤数。
@@ -258,7 +285,8 @@ class BotStaffReadMixin:
                 frame_used = good
                 if val is not None:
                     self.log("   -> 换共识帧后读出 %d" % val)
-        shadow = self._ocr_shadow("地勤", frame_used, self.REGION_GLOBAL_STAFF,
+        shadow = self._ocr_shadow("地勤", frame_used,
+                                  getattr(self, '_staff_last_region', self.REGION_GLOBAL_STAFF),
                                   val, self._parse_staff_val)
         if shadow is not None and self.staff_decider_mode != "off":
             onnx_val, onnx_conf, onnx_text = shadow

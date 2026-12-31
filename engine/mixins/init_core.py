@@ -34,7 +34,10 @@ class BotInitCoreMixin:
         self.enable_bonus_staff = False
         self.last_bonus_staff_time = 0
         self.BONUS_COOLDOWN = 2 * 60 * 60
-        self.REGION_GLOBAL_STAFF = (565, 87, 80, 30)
+        # 顶栏地勤数：WoA 3.9.0 起右移（新主区），旧版(≤3.7.x)的区作为回退 ——
+        # 两个版本几何不兼容，read 走「新→旧」阶梯。
+        self.REGION_GLOBAL_STAFF = (590, 87, 66, 30)
+        self.REGION_GLOBAL_STAFF_LEGACY = (565, 87, 80, 30)
         self.REGION_TASK_COST = (270, 670, 330 - 270, 695 - 670)
         self.REGION_GREEN_DOT = (405, 517, 201, 109)
         self.next_bonus_retry_time = 0
