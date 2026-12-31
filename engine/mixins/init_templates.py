@@ -130,16 +130,19 @@ class BotInitTemplatesMixin:
         # 花费的 ONNX 优先开关（与地勤判定器同款三档）。全量日志的花费双跑：
         # 不一致 0、模板独有 0、onnx 独有 0、两边读不出 258（胶囊不在屏）
         # —— 2026-10-25 对账，这是"高置信 ONNX 直过可以跳过模板阶梯"的全部依据。
-        self.cost_decider_mode = (os.environ.get("WOA_COST_DECIDER") or "off").strip().lower()
+        # 默认改为 on（2026-12-31）：ONNX 已足够成熟，高置信直过、低置信回退模板；
+        # 仍可用 WOA_COST_DECIDER=off/shadow 退回去。
+        self.cost_decider_mode = (os.environ.get("WOA_COST_DECIDER") or "on").strip().lower()
         if self.cost_decider_mode not in ("off", "shadow", "on"):
-            self.cost_decider_mode = "off"
+            self.cost_decider_mode = "on"
         self._cost_direct = 0
         # 判定器：off=完全不碰现网；shadow=只记“本来会选谁”；on=用地勤判定结果。
         # 2026-10-24 的 150 张失败偏置金标上，高置信 ONNX 149/150、模板 9/150；
-        # 低置信回退模板后 150/150。先只跑 shadow，确认没有改坏再开 on。
-        self.staff_decider_mode = (os.environ.get("WOA_STAFF_DECIDER") or "off").strip().lower()
+        # 低置信回退模板后 150/150。默认改为 on（2026-12-31）：ONNX 高置信直过、
+        # 低置信仍落模板；可用 WOA_STAFF_DECIDER=off/shadow 退回。
+        self.staff_decider_mode = (os.environ.get("WOA_STAFF_DECIDER") or "on").strip().lower()
         if self.staff_decider_mode not in ("off", "shadow", "on"):
-            self.staff_decider_mode = "off"
+            self.staff_decider_mode = "on"
         self._decider_n = 0
         self._decider_changed = 0
         self._staff_direct = 0

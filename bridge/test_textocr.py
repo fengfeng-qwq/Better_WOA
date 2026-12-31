@@ -180,6 +180,12 @@ class StubTextOcr(object):
         self.reads += 1
         return self.text, 0.9
 
+    def read_text(self, frame, roi, pad=6, do_trim=True):
+        # decider 默认 on 后 check_global_staff 会先走 read_text：
+        # 与 read() 同源计数，断言「不可用时不许读」的口径保持不变。
+        self.reads += 1
+        return self.text, 0.9
+
 
 def mkbot(yields, onnx_text, logs, ok=True):
     b = WoaBot(log_callback=lambda m: logs.append(m), config_callback=None, instance_id=1)
@@ -189,6 +195,9 @@ def mkbot(yields, onnx_text, logs, ok=True):
     b.adb = None
     b.ocr = StubOcr(yields, onnx_text)
     b.textocr = StubTextOcr(onnx_text, ok)
+    # 本节钉的是「双跑对账」的影子语义（记账、不改判定）；decider 默认已是 on
+    # （高置信直过，由 test_staff_shortcut 覆盖），这里显式回 shadow 才能走到对账路径。
+    b.staff_decider_mode = 'shadow'
     return b
 
 
