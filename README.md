@@ -34,9 +34,9 @@
 
 ## 📥 下载
 
-- **公开测试版**：[v1.0.0-beta2](https://github.com/fengfeng-qwq/Better_WOA/releases/tag/v1.0.0-beta2)，提供 Windows x64 安装器与便携 ZIP。
-- 安装器与可执行文件**未签名**，Windows 可能显示未知发布者或 SmartScreen 提示；下载后请用 Release 内的 `SHA256SUMS.txt` 校验。
-- beta 2 暂未提交 Winget；包内不含 adb，见下方「环境要求」。
+- **暂无公开版本**：首个公开测试版（`v0.1.0-beta1`）尚未发布，请先按源码自行构建。
+- 发布后，安装器与可执行文件将**未签名**，Windows 可能显示未知发布者或 SmartScreen 提示；请用 Release 内的 `SHA256SUMS.txt` 校验。
+- 暂未提交 Winget；包内不含 adb，见下方「环境要求」。
 
 ## 💻 环境要求
 
