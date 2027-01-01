@@ -11,9 +11,28 @@
 - 发版方式：把版本改进 `pubspec.yaml`、在本文件顶部加一段、提交、打 tag 推送，
   `build-verify-package.yml` 会自动出 Windows 验证包。
 
-## 未发布（0.1.0 线）
+## 0.1.0-beta1（2027-01-01）
 
-开发中基线；首个公开测试版计划为 `v0.1.0-beta1`，尚未发版。
+切到 0.1.0 版本线后的首个公开测试版，提供 Windows x64 安装器与便携 ZIP。
+
+### Added
+
+- 命令行遥控：无头桥、发现文件、单实例锁与 `woa_cli`（`start / status / stop / pause / resume / close / rpc / config / log`）。
+- 适配 World of Airports 3.9.0 界面改版：机场三字码位置、底部 dock 位置与地勤数字位置，均保留旧版位置回退。
+
+### Changed
+
+- 地勤与花费读数默认以 ONNX OCR 为主：高置信直接采用，低置信回退模板阶梯；仍可用环境变量 `WOA_STAFF_DECIDER` / `WOA_COST_DECIDER` 退回。
+- 金币购买验收失败时按游戏内冷却校准下次检查，日志保留金币里程碑。
+- 非开发者模式下隐藏 OCR 双跑对账汇总日志。
+
+### Known limitations
+
+- 这是公开测试版，不代表稳定版质量。
+- 安装器与可执行文件未签名，Windows 可能显示未知发布者或 SmartScreen 提示。
+- 没有自动更新器，需要手动下载新版。
+- 不同游戏版本与模拟器/设备组合的适配程度不一，尚未逐一验证；如遇问题请附版本号与日志提交 Issue。
+- 本版暂不提交 Winget。
 
 ## 1.0.0-beta2（2026-12-06）
 
