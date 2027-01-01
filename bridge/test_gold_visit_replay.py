@@ -219,6 +219,29 @@ try:
     check(all(not (608 <= y <= 672) for _, x, y in b6.adb.clicks), "认不出时没点过购买带")
     check(st6.data["packs"]["10"]["last_purchase"] is None
           and st6.data["packs"]["1"]["last_purchase"] is None, "认不出时不写时间戳")
+
+    # ---- 反向6：点「是」后验收失败（余额读不出/差额不符）但游戏已进冷却
+    #      （01-01 01:07 真机现场：1 档买成功，验收失败 → last_purchase 漏记 + 白吃失败连击）。
+    #      现在改为按冷却胶囊校准 due（source=game），不算整轮失败。
+    st7 = GoldStateStore(os.path.join(base, "s7.json")); st7.load()
+    b7 = Bot(st7)
+    real_bal = b7._gold_read_balances
+    calls = {"n": 0}
+
+    def flaky_bal(frame):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return real_bal(frame)
+        return None      # 买后验收读不出余额（模拟单帧 OCR 失败）
+
+    b7._gold_read_balances = flaky_bal
+    ok7, bought7 = b7._gold_shop_visit()
+    check(ok7 is True, "验收失败但有胶囊=整轮不算失败（实得 ok=%r）" % (ok7,))
+    check(st7.data["packs"]["1"]["source"] == "game", "验收失败后 source=game（走校准）")
+    check(st7.data["packs"]["1"]["next_due"] is not None, "验收失败后 due 已写")
+    check(st7.data["packs"]["1"]["last_purchase"] is None, "验收失败不写 last_purchase")
+    check(any("验收未过" in m and "按游戏内冷却校准" in m for m in b7.logs),
+          "验收失败有诊断行")
     print("OK test_gold_visit_replay")
 finally:
     shutil.rmtree(base, ignore_errors=True)

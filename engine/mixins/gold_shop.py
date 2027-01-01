@@ -248,19 +248,29 @@ class BotGoldShopMixin:
         else:
             return "fail"
         after = self._gold_read_balances(self._gold_frame())
-        if after is None:
-            return "fail"
-        d_s = balances["silver"] - after["silver"]
-        d_g = after["gold"] - balances["gold"]
-        if d_s != G.PRICE[pack] or d_g != G.QTY[pack]:
-            self.log("🔬 [金币] %s 档余额差不符（银 %+d 金 %+d），不写时间戳" % (pack, -d_s, d_g))
-            return "fail"
-        self.gold_store.record_purchase(pack, time.time())
-        self.log("✅ [金币] %s 档购买成功：银 -%d 金 +%d，下次 %s" % (
-            pack, d_s, d_g,
-            time.strftime("%m-%d %H:%M", time.localtime(
-                self.gold_store.data["packs"][pack]["next_due"]))))
-        return "bought"
+        if after is not None:
+            d_s = balances["silver"] - after["silver"]
+            d_g = after["gold"] - balances["gold"]
+            if d_s == G.PRICE[pack] and d_g == G.QTY[pack]:
+                self.gold_store.record_purchase(pack, time.time())
+                self.log("✅ [金币] %s 档购买成功：银 -%d 金 +%d，下次 %s" % (
+                    pack, d_s, d_g,
+                    time.strftime("%m-%d %H:%M", time.localtime(
+                        self.gold_store.data["packs"][pack]["next_due"]))))
+                return "bought"
+            reason = "银 %+d 金 %+d" % (-d_s, d_g)
+        else:
+            reason = "余额读不出"
+        # 点「是」不可逆：购买大概率已在游戏里发生（01-01 01:07 真机现场）。
+        # 验收没过时改读游戏内冷却胶囊校准 due，不记整轮失败、不喂连击自动关。
+        packs_after = self._gold_find_packs(self._gold_frame())
+        pill = (packs_after.get(pack) or {}).get("pill")
+        if pill is not None:
+            self._gold_resync(pack, pill)
+            self.log("🔬 [金币] %s 档点「是」后验收未过（%s），已按游戏内冷却校准" % (pack, reason))
+            return "ok"
+        self.log("🔬 [金币] %s 档点「是」后验收未过（%s），且未见冷却胶囊" % (pack, reason))
+        return "fail"
 
     def _gold_shop_visit(self):
         """进店→读两档→该买的买、该校准的校准→退出。返回 (整轮成不成败, 买到的档)。"""
