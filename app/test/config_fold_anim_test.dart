@@ -114,4 +114,23 @@ void main() {
         reason: '另一组的箭头不受影响');
     m.dispose();
   });
+
+  testWidgets('开关行 hover 区域铺满卡片左右，文字仍留 16px 内边距', (tester) async {
+    final m = await _openConfigPage(tester, '任务与航线');
+    final cardRect = tester.getRect(_cardOf('任务与航线'));
+    final tileFinder =
+        find.widgetWithText(SwitchListTile, '加成地勤');
+    final tileRect = tester.getRect(tileFinder);
+    expect(tester.widget<SwitchListTile>(tileFinder).contentPadding,
+        const EdgeInsets.symmetric(horizontal: 16));
+    expect(tileRect.left, closeTo(cardRect.left, 1.5),
+        reason: '开关行左缘应贴到卡片左缘，hover 底色才能铺满');
+    expect(tileRect.right, closeTo(cardRect.right, 1.5),
+        reason: '开关行右缘应贴到卡片右缘');
+    final labelRect =
+        tester.getRect(find.descendant(of: tileFinder, matching: find.text('加成地勤')));
+    expect(labelRect.left, closeTo(tileRect.left + 16, 0.5),
+        reason: '文字缩进保持 16px，不因去掉外层 Padding 而左移');
+    m.dispose();
+  });
 }

@@ -296,9 +296,18 @@ class _ConfigPageState extends State<ConfigPage>
                     alignment: Alignment.topCenter,
                     child: child),
             child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Column(children: [
-                  for (final f in g.fields) _gated(f, m, cs),
+                  // 开关行不套外层水平内边距：它的 contentPadding 自带 16，
+                  // 让 ListTile 的 hover 底色铺满卡片左右，文字与开关位置不变。
+                  for (final f in g.fields)
+                    if (f.kind == Kind.bool)
+                      _gated(f, m, cs)
+                    else
+                      Padding(
+                          padding:
+                              const EdgeInsets.symmetric(horizontal: 16),
+                          child: _gated(f, m, cs)),
                 ]))),
       ]),
     );
@@ -340,7 +349,7 @@ class _ConfigPageState extends State<ConfigPage>
             // 枚举行早就有 enum: 键，开关行一直缺，之前只能靠文案定位。
             key: ValueKey('switch:${f.key}'),
             dense: true,
-            contentPadding: EdgeInsets.zero,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
             subtitle: f.desc.isEmpty
                 ? null
