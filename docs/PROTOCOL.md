@@ -79,7 +79,8 @@ nemu 调试截图、任务识别结果、原始点击/滑动、换机场状态�
 ## 方法
 
 `hello` · `config.load` · `config.save` · `config.apply` · `device.scan` ·
-`device.connect` · `bot.start` · `bot.stop` · `bot.pause` · `runtime.status` · `runtime.stats`
+`device.connect` · `bot.start` · `bot.stop` · `bot.pause` · `runtime.status` · `runtime.stats` ·
+`bridge.shutdown`
 
 `runtime.stats.tower` 是塔台卡片的只读快照：`state` 为 `on` / `off` / `unknown`，
 `remaining_sec` 为四个活跃控制器中最短的剩余秒数（未知时为 `null`），
@@ -103,7 +104,29 @@ nemu 调试截图、任务识别结果、原始点击/滑动、换机场状态�
 
 开发者选项键：`developer_mode_enabled` 只由前端使用；`developer_rpc_diagnostics_enabled`
 在保存/应用时立即接通桥级关键 RPC 诊断并返回 `applied`；`developer_dry_run_enabled`
-归 `needs_restart`，下次启动映射到既有 `WOA_DRY_RUN`。
+归 `needs_restart`，下次启动映射到既有 `WOA_DRY_RUN`；`developer_cli_control_enabled`
+打开后本实例把命令端口/token 写进发现文件供命令行接管（`applied`，见下节）。
+
+## 命令行接管（tools/woa_cli.py）
+
+`tools/woa_cli.py` 是给命令行和自动化用的遥控入口，不新增能力，只是把上表接到命令行上。
+两条路：
+
+- **无头桥**（`woa_cli.py start` / `boot`）：以 `WOA_HEADLESS=1` 拉起 `bridge.py`，不接界面、
+  不读 stdin，日志落 `<数据目录>/logs/cli-<实例>-<时间>.log`。命令走 127.0.0.1 的一次性
+  token socket，退出用 RPC `bridge.shutdown`（先优雅停 bot，再删状态文件退出）。
+- **接管带界面的实例**：前端桥默认不写发现文件；只有开发者选项 `developer_cli_control_enabled`
+  打开时才把 `port/token` 写进 `<数据目录>/bridge_state_<实例>.json`（权限仅当前用户）。
+  CLI 读它连上去，和界面共用同一个桥。关闭开关立即刷新文件。
+
+配套约束：
+- 每条鉴权的命令连接只收到**自己 id 的响应**（`dispatch(req, reply=...)` 同帧回写）；
+  stdout 那份照旧，前端不受影响。
+- `bridge_<实例>.lock` 是单实例锁：同实例第二个桥启动即退出（退出码 3），不会两个引擎抢一台设备。
+- 发现文件写的是端口和一次性 token，等同把该桥的控制权交给能读它的本机用户；
+  进程退出或正常关闭时删除。陈旧文件（pid 已不在）由 CLI 按进程存活判定忽略。
+- 登录会话外进程读用户目录的行为未做真机验收；本仓库对该功能只有离线用例
+  `bridge/test_cli_control.py` 与本地沙箱无头起桥验证。
 
 `config.save` 的 `params.data` 是**整份配置字典**，桥用临时文件 + `os.replace` + `fsync` 原子写，
 落点 `%APPDATA%\Better_WOA\config{_N}.json`（2026-11-01 起独立，不再与 Tk 版共用一份；
