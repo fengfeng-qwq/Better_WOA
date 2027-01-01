@@ -440,6 +440,9 @@ const configGroups = <CfgGroup>[
       '2': kThinkingModeOpt2,
       '3': kThinkingModeOpt3,
     }, desc: kThinkingModeDesc),
+    CfgField('confirm_guard_ms', kConfirmGuardMsLabel, Kind.intv,
+        min: 50, max: 1000, step: 10, def: 250, unit: 'ms',
+        desc: kConfirmGuardMsDesc),
   ], note: kGroupFeelNote, page: 'settings'),
   CfgGroup(kGroupNoTakeoff, [
     // 切换与筛选策略都会跟着变。
@@ -589,7 +592,7 @@ const configDefaults = <String, Object?>{
   'anti_stuck_enabled': true, 'anti_stuck_threshold': 6,
   'leave_auto_pause': false, 'error_restart_enabled': false,
   'auto_delay_enabled': false, 'auto_delay_units': 3,
-  'click_jitter': 6, 'swipe_jitter': 8,
+  'click_jitter': 6, 'swipe_jitter': 8, 'confirm_guard_ms': 250,
   'mobile_notify_enabled': false, 'mobile_stats_report_enabled': false,
   'gold_remind_enabled': false,
   // 自动领取金币：默认必须关（这条是产品边界，不是保守起见）

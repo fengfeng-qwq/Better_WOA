@@ -136,7 +136,7 @@ const String kThemeModeOptSystem = '自动';
 const String kThinkingModeOpt0 = '关闭';
 
 /// 字段 thinking_mode 的选项 '1'
-const String kThinkingModeOpt1 = '短 0.1–0.4s';
+const String kThinkingModeOpt1 = '短 0.04–0.1s';
 
 /// 字段 thinking_mode 的选项 '2'
 const String kThinkingModeOpt2 = '中 0.3–1.0s';
@@ -420,6 +420,10 @@ const String kThinkingModeDesc = '每步动作之间插一段随机停顿，选�
 
 /// 配置字段 `thinking_mode`
 const String kThinkingModeLabel = '随机思考时间';
+
+const String kConfirmGuardMsLabel = '确认后防连点间隔';
+
+const String kConfirmGuardMsDesc = '点完机位确认/选择后至少等这么久且画面有更新才进行下一次点击（50–1000ms）。';
 
 /// 配置字段 `tower_open_stand_only`
 const String kTowerOpenStandOnlyDesc = '塔台 4 个控制器都开着时，停机位只处理待飞的。';
