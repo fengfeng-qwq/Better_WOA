@@ -56,6 +56,7 @@ def apply_config_to_bot(bot, cfg):
         int(clamp(g("slide_min", 250), 1, 2000, 250)),
         int(clamp(g("slide_max", 600), 1, 3000, 600)), log_change=False)
     bot.set_thinking_time_mode(int(clamp(g("thinking_mode", 0), 0, 3, 0)), log_change=False)
+    bot.set_confirm_guard_ms(int(clamp(g("confirm_guard_ms", 250), 50, 1000, 250)))
     bot.set_no_takeoff_mode(b("no_takeoff_mode"))
     bot.set_no_takeoff_switch_interval(g("no_takeoff_switch_interval", 15))
     bot.set_no_takeoff_auto_logout_interval(g("no_takeoff_auto_logout_interval", 30))
@@ -158,6 +159,8 @@ RUNTIME_KEYS = {
         log_change=False),
     "thinking_mode": lambda b, c: b.set_thinking_time_mode(
         _ci(c, "thinking_mode", 0, 3, 0), log_change=False),
+    "confirm_guard_ms": lambda b, c: b.set_confirm_guard_ms(
+        _ci(c, "confirm_guard_ms", 50, 1000, 250)),
     "click_jitter": lambda b, c: b.set_click_jitter(
         _ci(c, "click_jitter", 1, 30, 6), _ci(c, "swipe_jitter", 1, 40, 8)),
     "swipe_jitter": lambda b, c: b.set_click_jitter(

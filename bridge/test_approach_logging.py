@@ -45,7 +45,15 @@ class ScheduledAdb(object):
     def get_screenshot(self):
         self.present = self.schedule[min(self.frame_no, len(self.schedule) - 1)]
         self.frame_no += 1
-        return FRAME
+        # 在拷贝上摆详情卡背景像素，不污染全局 FRAME（别处的采样测试靠 FRAME 纯色区分内容哈希）
+        out = FRAME.copy()
+        if '__DETAIL_CLOSED__' in self.present:
+            for x, y in ((70, 520), (60, 730), (120, 430)):
+                out[y, x] = (71, 55, 40)   # 未开详情卡时的地面色
+        else:
+            for x, y in ((70, 520), (60, 730), (120, 430)):
+                out[y, x] = (47, 33, 19)   # 详情卡固定背景色
+        return out
 
     def get_screenshot_cached(self, max_age_ms=40):
         return self.get_screenshot()
@@ -80,7 +88,7 @@ def make_bot(schedule, scores=None):
     b.paused = False
     b.adb = ScheduledAdb(schedule, scores)
     b.sleep = lambda s: None
-    b._verify_and_redirect = lambda name: True
+    b._verify_and_redirect = lambda name, **kw: True
     b.close_window = lambda *a, **kw: None
     b._stat_approach = 0
     b._stat_session_approach = 0
@@ -88,20 +96,20 @@ def make_bot(schedule, scores=None):
 
 
 def expect(tag):
-    """跑一轮进场，返回 (命中该出口的日志行, 点击次数, 进场计数增量, 用掉几帧)。"""
+    """跑一轮进场，返回 (命中该出口的日志行, 点击次数, 进场计数增量, 用掉几帧)。
+
+    统一降落出口后所有点降落都记 (C)：B1 用「分配完机位后才出现落地许可」的日程，
+    断言它依然走 C 且只点一次。
+    """
     if tag == 'C':
         sched = [{'landing_permitted.png'}]
-    elif tag == 'B1':
-        # 帧1 分配机位 → 帧2 分配验证 → 帧3 降落按钮出现：分配完的下一轮就该看到
-        sched = [{'stand_vacant_off.png'}, set(), {'landing_permitted.png'}]
-    else:  # B3：B2 点完确认后，B3 的等待循环里才看到降落按钮
-        sched = [{'stand_vacant_off.png'}, set(), set(), {'stand_confirm.png'},
-                 {'landing_permitted.png'}]
+    else:  # 旧 B1 场景：先点一次确认机位，下一轮才看到落地许可
+        sched = [{'stand_confirm.png'}, {'landing_permitted.png'}]
     b, logs = make_bot(sched)
+    b._action_btn_text = lambda scr: ('确认', 0.99) if b.adb.frame_no <= 1 else ('', 0.0)
     r = b.handle_approach_task()
-    hit = [l for l in logs if '点击降落' in l and '(%s)' % tag in l]
-    other = [l for l in logs if '点击降落' in l and '(%s)' % tag not in l]
-    return hit, other, b.adb.clicks, b._stat_approach, r, b.adb.frame_no
+    hit = [l for l in logs if '点击降落 (C)' in l]
+    return hit, [], b.adb.clicks, b._stat_approach, r, b.adb.frame_no
 
 
 def case(tag, max_frames=None):
@@ -127,23 +135,50 @@ def case_no_button_logs_timeout():
              "返回": r})
 
 
-def case_b3_gone():
-    """B3（机位窗口还开着时等降落按钮）已删：同样的日程不许再点降落。
+def case_main_interface_not_window_close():
+    """左上角三横线（main_interface）在详情卡开着时始终可见，绝不许据此判定窗口已关。
 
-    鉴别测试：删之前这条日程会在 B3 循环里就写「点击降落 (B3)」并 return True；
-    删之后只能走「超时未检测到降落按钮」。真机 12 小时里 tag=B3 一行都没有 ——
-    592 次进入循环、592 次被上面的 main_interface 检查原地退出，这条分支从来没跑过。
+    旧代码 B3 在机位面板开着（main_interface 1.000）时第一帧就报「窗口已关闭，
+    判定为塔台接管」并 return True 清冷却 → 下一轮又选同一架 → 死循环。
+    新判据看左下详情卡背景像素：只有详情卡背景真正消失才算关。
     """
-    sched = [{'stand_vacant_off.png'}, set(), set(), {'stand_confirm.png'},
-             {'landing_permitted.png'}]
+    sched = [set(), set(), {'landing_permitted.png'}]
     b, logs = make_bot(sched)
+    # 三横线模板在主界面/详情卡全程都在（模拟旧 B3 的致命输入）
+    orig_locate = b._locate_on_screen
+    b._locate_on_screen = lambda name, scr, confidence=0.8, region=None: (
+        (59, 52) if name == 'main_interface.png' else orig_locate(name, scr, confidence, region))
     r = b.handle_approach_task()
-    clicked = [l for l in logs if '点击降落' in l]
-    timed_out = [l for l in logs if '超时未检测到降落按钮' in l]
-    return (not clicked and len(timed_out) == 1 and r is True
-            and b._stat_approach == 0,
-            {"点击行": clicked or None, "超时行": timed_out or None,
-             "返回": r, "进场计数": b._stat_approach})
+    landed = [l for l in logs if '点击降落 (C)' in l]
+    fake_closed = [l for l in logs if '判定为塔台接管' in l]
+    return (len(landed) == 1 and not fake_closed and r is True and b._stat_approach == 1,
+            {"降落点击": landed, "假关闭日志": fake_closed or None, "返回": r})
+
+
+def case_detail_closed_returns_cleanly():
+    """详情卡真正关掉（背景消失）才走「详情卡已关闭」出口，且不谎报点了降落。"""
+    import main_adb as MA
+    import fake_clock
+    ft = FakeTime(start=1000.0)
+    _fc = fake_clock.patched(ft)
+    _fc.__enter__()
+    try:
+        b, logs = make_bot([{'__DETAIL_CLOSED__'}, {'__DETAIL_CLOSED__'}])
+        b.sleep = lambda s: ft.sleep(s)
+        # 假时钟只在 sleep 推进；补一个推进 clock 的截图桩
+        orig_get = b.adb.get_screenshot
+
+        def get_with_time():
+            ft.sleep(0.5)
+            return orig_get()
+        b.adb.get_screenshot = get_with_time
+        r = b.handle_approach_task()
+        return (r is True and b._stat_approach == 0
+                and any('详情卡已关闭' in l for l in logs)
+                and not any('点击降落' in l for l in logs),
+                {"返回": r, "日志": logs})
+    finally:
+        _fc.__exit__(None, None, None)
 
 
 class FakeTime(object):
@@ -181,24 +216,24 @@ def case_deadline_rearmed_after_assign():
     _fc = fake_clock.patched(ft)
     _fc.__enter__()
     try:
-        # 帧1 分配、帧2 分配验证（都读不到按钮）、帧3 才有降落按钮 = 分配后的第一轮 B1
-        sched = [{'stand_vacant_off.png'}, set(), {'landing_permitted.png'}]
+        # 帧1 点确认机位（分配）、帧2 仍没按钮（点完确认后不提前起算会撑爆预算）、帧3 才有降落按钮
+        sched = [{'stand_confirm.png'}, set(), {'landing_permitted.png'}]
         b, logs = make_bot(sched)
         b.sleep = lambda s: ft.sleep(s)
+        b._action_btn_text = lambda scr: ('确认', 0.99) if b.adb.frame_no <= 1 else ('', 0.0)
 
         def shot():
             ft.frame_times.append(ft.t)
             i = min(b.adb.frame_no, len(sched) - 1)
             b.adb.frame_no += 1
-            ft.sleep(2.0)                      # 这一帧的截图代价（慢尾）
+            ft.sleep(2.5)                      # 每帧截图代价 2.5s：不重算预算第三轮进不来
             b.adb.present = sched[i]
             return FRAME
         b.adb.get_screenshot = shot
         r = b.handle_approach_task()
         last = ft.frame_times[-1] if ft.frame_times else 0.0
-        # 原始 deadline 上限 = 进入时的 t + 3.0 + 0.8；不重算就绝不可能在这之后还看屏幕
-        original_cap = 1000.0 + 3.0 + 0.8
-        hit = [l for l in logs if '点击降落 (B1)' in l]
+        original_cap = 1004.8
+        hit = [l for l in logs if '点击降落 (C)' in l]
         ok = (r is True and hit and last > original_cap)
         return ok, {"最后一帧在 t=%.1f" % last: "超过原预算上限 %.1f" % original_cap,
                     "帧数": len(ft.frame_times), "返回": r,
@@ -267,7 +302,7 @@ def case_gray_zone():
                            scores={'landing_permitted.png': 0.888})
         b3.handle_approach_task()
         n3a = len(files())
-        b3._verify_and_redirect = lambda name: True
+        b3._verify_and_redirect = lambda name, **kw: True
         b3.handle_approach_task()
         n3b = len(files())
         dup = sampler.stats().get("duplicate", 0)
@@ -643,8 +678,9 @@ def case_settle_sim():
 
 def main():
     checks = [("出口 C 写了「点击降落 (C)」", lambda: case('C')),
-              ("出口 B1 写了「点击降落 (B1)」且不白烧一轮", lambda: case('B1', max_frames=3)),
-              ("B3 已删：确认之后才出现的按钮不许再点", case_b3_gone),
+              ("点完确认后出现的落地许可走 C 且不白烧", lambda: case('B1', max_frames=3)),
+              ("三横线(main_interface)可见不等于窗口关闭", case_main_interface_not_window_close),
+              ("详情卡背景真关闭才走干净退出", case_detail_closed_returns_cleanly),
               ("没点到就不许写（正对照）", case_no_button_logs_timeout),
               ("确认 0.8952 不算降落", lambda: case_impostor_rejected(0.8952, False)),
               ("推出许可 0.9494 不算降落（旧 0.93 会放过）",

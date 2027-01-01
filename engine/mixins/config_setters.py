@@ -230,8 +230,8 @@ class BotConfigSettersMixin:
             return
         self.thinking_mode = mode_index
         if self.thinking_mode == 1:
-            self.thinking_range = (0.1, 0.4)
-            desc = "短 (0.1s-0.4s)"
+            self.thinking_range = (0.04, 0.1)
+            desc = "短 (0.04s-0.1s)"
         elif self.thinking_mode == 2:
             self.thinking_range = (0.3, 1.0)
             desc = "中 (0.3s-1.0s)"
@@ -251,6 +251,10 @@ class BotConfigSettersMixin:
             self.adb.set_thinking_strategy(*self.thinking_range)
         if log_change:
             self.log(f">>> [配置] 思考时间: {desc}")
+
+    def set_confirm_guard_ms(self, ms):
+        """左下按钮（确认/指定机位）两次点击之间的最小防连点间隔（毫秒，50–1000）。"""
+        self.confirm_guard_ms = max(50, min(1000, int(ms)))
 
     def set_bonus_staff_feature(self, enabled):
         if self.enable_bonus_staff == enabled: return

@@ -104,7 +104,7 @@ class BotFrameStabilityMixin:
                         self._stab_frames / self._stab_calls))
         return frame, stable, waited
 
-    def _verify_and_redirect(self, expected_status_img):
+    def _verify_and_redirect(self, expected_status_img, fast_first=False):
         if self.enable_speed_mode: return True
         status_map = [
             ('status_stand.png', self.handle_stand_task),
@@ -144,7 +144,12 @@ class BotFrameStabilityMixin:
         # 以前是"两次取帧 + sleep(0.08)"硬重试：游戏在播动画/翻页时那两帧都是半成品，
         # 分数落在中间地带。现在改成"等到画面稳定，最多 0.6s"；超时也照用最后一帧。
         for attempt in range(2):
-            full_screen, _stable, _waited = self._wait_stable(0.6)
+            # fast_first：先拿一张当前帧直接判（省掉画面有飞机动时的 0.6s 等稳白等）；
+            # 匹配不上再走 _wait_stable 等稳复核，不降低判准率。
+            if attempt == 0 and fast_first:
+                full_screen = self.adb.get_screenshot()
+            else:
+                full_screen, _stable, _waited = self._wait_stable(0.6)
             if full_screen is None: continue
             status_hits = _scan_statuses(full_screen)
             if _no_route(status_hits):

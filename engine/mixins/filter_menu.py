@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
-"""WoaBot 的 filter_menu（mixin 物理拆分，行为零变化）。
+"""WoaBot 的 filter_menu：筛选模式应用、右栏展开状态与视角切换。"""
 
-方法体自 `engine/main_adb.py` 逐字节搬来，签名、阈值、坐标、日志文案、锁归属都没动；
-`self` 仍是同一个 WoaBot 实例，所以 `getattr(self, ...)`、`setattr`、线程与定时器照旧。
-本文件只 import core/ 与第三方，绝不 import main_adb（否则成环）。
-"""
+from mixins.filter_locate import BotFilterLocateMixin
 
 
-
-
-class BotFilterMenuMixin:
+class BotFilterMenuMixin(BotFilterLocateMixin):
     def _filter_menu_state(self, screen):
         """右侧筛选栏的展开状态：'open' / 'closed' / 'unknown'。
 
@@ -30,6 +25,18 @@ class BotFilterMenuMixin:
 
     def _detect_filter_button_state(self, screen, btn):
         """用 on/off 模板比对一个按钮的选中状态，返回 True=选中, False=未选中, None=无法判断"""
+        if btn['key'] == 'pending':
+            state, cx, cy, on_s, off_s = self._locate_filter_pending(screen)
+            if state is not None:
+                return state
+            # 回退旧小框逻辑（兼容合成测试帧/窄带外的旧摆位）
+        elif btn['key'] in ('arrival', 'ground', 'departure'):
+            # 前三个圆钮紧挨漏斗下方，右栏整体上滑时它们同样会偏离写死 y。
+            # 在右栏窄带内搜 on/off（要求 ≥FILTER_MIN_SCORE 且落在原 y±90 内，防串到别的按钮），
+            # 找到就把真实中心记到 _filter_btn_pos[key]，点击时优先用它。
+            cx, cy = self._locate_rail_slot(btn, screen)
+            if cx is not None:
+                return self._match_slot_state(screen, btn, cx, cy)
         cx, cy = btn['click']
         margin = 36  # 扩大搜索范围提高匹配鲁棒性
         roi = (cx - margin, cy - margin, margin * 2, margin * 2)
@@ -142,6 +149,13 @@ class BotFilterMenuMixin:
             cx, cy = btn['click']
             on = self._match_template_score(screen, btn['tpl_on'], (cx - 36, cy - 36, 72, 72))
             off = self._match_template_score(screen, btn['tpl_off'], (cx - 36, cy - 36, 72, 72))
+            if btn['key'] == 'pending':
+                _st, px, py, on_s, off_s = self._locate_filter_pending(screen)
+                parts.append("pending on=%s/off=%s@%s" % (
+                    on_s if on_s is not None else "—",
+                    off_s if off_s is not None else "—",
+                    "(%d,%d)" % (px, py) if py is not None else "未找到"))
+                continue
             parts.append("%s on=%s/off=%s" % (
                 btn['key'], "—" if on is None else "%.2f" % on,
                 "—" if off is None else "%.2f" % off))
@@ -159,11 +173,26 @@ class BotFilterMenuMixin:
         "无法判断"时直接 continue 跳过，最后一句日志都不留。"""
         mx, my = self.FILTER_MENU_BTN
         unknown_menu_clicks = 0
+        rail_restored = False
+        last_clicked_key = None
         for _ in range(max_rounds):
             screen = self.adb.get_screenshot()
             if screen is None:
                 return
             state, unread = self._filter_buttons_read(screen)
+            # 上一轮刚点过的按钮此刻读不出（大概率还在切换过渡帧）：本轮只等不点，防补点反相
+            if last_clicked_key is not None and state.get(last_clicked_key) is None:
+                self.sleep(0.5)
+                last_clicked_key = None
+                continue
+            last_clicked_key = None
+            # 感叹号（pending）不在前三个固定槽位：读不出且右栏像开着时，
+            # 多半是右栏被滑动或徽标位置变了，先下拉回顶部再读一次，别直接放弃。
+            if 'pending' in unread and not rail_restored and self._filter_menu_state(screen) == 'open':
+                rail_restored = True
+                self.log("🔬 [筛选] 感叹号按钮未在预期位置找到，下拉右栏回顶部重试一次")
+                self._restore_filter_rail_top()
+                continue
             if len(unread) < len(self.FILTER_BUTTONS):
                 # 至少读得出一个 = 栏子必然展开，图标不用看；读不出的那几格这轮跳过
                 wrong = [btn for btn in self.FILTER_BUTTONS
@@ -175,8 +204,19 @@ class BotFilterMenuMixin:
                         self.log("🔬 [筛选] %s 读不出选中状态（右栏被遮挡或模板不认），不盲点：%s"
                                  % ("、".join(unread), self._filter_scores_line(screen)))
                     return
-                self._click_filter_point(*wrong[0]['click'])
-                self.sleep(0.12)
+                target = wrong[0]
+                if target['key'] == 'pending':
+                    pos = getattr(self, '_filter_pending_pos', None)
+                    self._click_filter_point(*(pos or target['click']))
+                    self.log("📋 [筛选] 点亮/切换感叹号待处理按钮 @ (%d,%d) 目标=%s"
+                             % (*(pos or target['click']), expected_state.get('pending')))
+                else:
+                    pos = (getattr(self, '_filter_btn_pos', None) or {}).get(target['key'])
+                    self._click_filter_point(*(pos or target['click']))
+                # 实测点击后约 0.7s 完成切换，且弹出「待处理」提示气泡挂 ~1.5~2s 遮挡邻钮；
+                # 等气泡消散再复查，避免邻钮低分和过渡帧引起补点。
+                last_clicked_key = target['key']
+                self.sleep(2.0)
                 continue
             # 四个都读不出：这时候才需要右上角图标来分辨栏子是收起还是被盖住
             if self._filter_menu_state(screen) == 'open':

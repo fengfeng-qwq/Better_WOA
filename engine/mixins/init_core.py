@@ -53,6 +53,7 @@ class BotInitCoreMixin:
         self.VEHICLE_POPUP_BTN_WIN = (375, 560, 820, 140)
         self.VEHICLE_SUPPORT_ROW_WIN = (412, 775, 1038, 112)
         self.enable_speed_mode = False
+        self.confirm_guard_ms = 250
         self.enable_skip_staff = False
         self.enable_delay_bribe = False
         self.enable_random_task = False
@@ -242,6 +243,7 @@ class BotInitCoreMixin:
         # 暂停后继续（或手动要求）时补查一次右栏：旗标由置位方写，真正的截图点击
         # 留在工作线程的下一圈开头做 —— resume() 是从界面线程调的。
         self._filter_recheck_pending = False
+        self._filter_pending_pos = None  # 感叹号(pending)最近一次在右栏找到的真实中心坐标
         self.FILTER_MODE_STATES = {
             'mode1': {'arrival': False, 'ground': False, 'departure': False, 'pending': True},
             'mode2': {'arrival': False, 'ground': True,  'departure': False, 'pending': True},
