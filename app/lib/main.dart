@@ -10,6 +10,7 @@ import 'design.dart';
 import 'copy.dart';
 import 'version.dart';
 import 'about_notices.dart';
+import 'window_state.dart';
 import 'protocol/engine_client.dart';
 import 'settings_theme.dart';
 part 'model.dart';
@@ -79,8 +80,72 @@ class WoaApp extends StatefulWidget {
   State<WoaApp> createState() => _WoaAppState();
 }
 
+/// 监听用户手动拖动/缩放窗口并落盘；下次启动按保存的位置与大小还原。
+class _WindowGeometryKeeper with WindowListener {
+  _WindowGeometryKeeper(this.store);
+
+  final WindowStateStore store;
+  Timer? _debounce;
+  bool _started = false;
+
+  Future<void> applyInitialBounds() async {
+    if (_started) return;
+    _started = true;
+    windowManager.addListener(this);
+    final saved = await store.load();
+    if (saved == null) {
+      try {
+        await windowManager.setSize(WindowStateStore.defaultSize);
+        await windowManager.center();
+      } catch (_) {}
+      return;
+    }
+    try {
+      final areas = await loadScreenAreas();
+      final target = clampBoundsToVisible(saved, areas, WindowStateStore.defaultSize);
+      await windowManager.setBounds(target);
+    } catch (_) {
+      try {
+        await windowManager.center();
+      } catch (_) {}
+    }
+  }
+
+  void _scheduleSave() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 600), _persistNow);
+  }
+
+  Future<void> _persistNow() async {
+    try {
+      final maxed = await windowManager.isMaximized();
+      if (maxed) return;
+      final bounds = await windowManager.getBounds();
+      await store.save(bounds);
+    } catch (_) {}
+  }
+
+  void dispose() {
+    _debounce?.cancel();
+    windowManager.removeListener(this);
+  }
+
+  @override
+  void onWindowResized() => _scheduleSave();
+
+  @override
+  void onWindowMoved() => _scheduleSave();
+
+  @override
+  void onWindowClose() {
+    _debounce?.cancel();
+    unawaited(_persistNow());
+  }
+}
+
 class _WoaAppState extends State<WoaApp> with WidgetsBindingObserver {
   late final AppModel model = widget.model ?? AppModel();
+  final _winKeeper = _WindowGeometryKeeper(WindowStateStore());
 
   /// MaterialApp 自己那个 ScaffoldMessenger 的把手（见 initState 里的注释）
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -104,25 +169,21 @@ class _WoaAppState extends State<WoaApp> with WidgetsBindingObserver {
     if (gi != null && gi >= 0 && gi < configGroups.length) {
       model.expandGroup = configGroups[gi].title;
     }
-    // #582 的预防：尺寸在 show 之前定好，之后不再动窗口边界
+    // 默认紧凑尺寸（无记录时居中；有用户记录时按上次大小与位置），之后不再强制改边界
     const opts = WindowOptions(
-      size: Size(1180, 780),
-      minimumSize: Size(880, 560),
+      size: WindowStateStore.defaultSize,
+      minimumSize: WindowStateStore.minimumSize,
       center: true,
       backgroundColor: Color(0xFF101418),
       title: kAppWindowTitle,
       titleBarStyle: TitleBarStyle.hidden,
     );
     unawaited(windowManager.waitUntilReadyToShow(opts, () async {
-      // 每个调用单独兜住：window_manager 的插件从来没接进 Windows runner
-      // （windows/CMakeLists.txt 里没有 GeneratedPluginRegistrant，也没有它的
-      // add_subdirectory），所以这里每个方法都会抛 MissingPluginException。
-      // 原来四个 await 串在一条 async 链上，第一个抛异常后面 show()/focus()
-      // 就全被跳过 —— 症状是窗口没焦点、设计的 1180x780 也没生效，
-      // 而工具每轮都得先手动 move_window 摆尺寸。
+      // 每个调用单独兜住：窗口管理器任一步抛错都继续 show/focus，不把窗口卡没。
       for (final step in <Future<void> Function()>{
         () => windowManager.setHasShadow(true),
         () => windowManager.setMovable(true),
+        () => _winKeeper.applyInitialBounds(),
         windowManager.show,
         windowManager.focus,
       }) {
@@ -182,6 +243,7 @@ class _WoaAppState extends State<WoaApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _winKeeper.dispose();
     WidgetsBinding.instance.removeObserver(this);
     model.dispose();
     super.dispose();
