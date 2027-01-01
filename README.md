@@ -74,6 +74,11 @@ OCR 模型不在仓库内，从 Hugging Face [`webnn/PP-OCRv4-ONNX`](https://hug
 
 不装 Flutter 也能单独验桥与协议层：`python bridge/test_bridge.py`（期望退出码 0，末尾打印协议帧完整率与配置往返一致；2026-11-20 实测 11/11 帧、一致通过）。
 
+命令行遥控（不开界面）：`python tools/woa_cli.py start` 拉起无头桥并挂机，`status` 看运行态，
+`stop / pause / resume / close` 控制，`config get|set` 改配置，`rpc <method> '<json>'` 调任意方法，
+`log --tail N` 看引擎日志。带界面的实例默认不接受接管，需在开发者选项打开「允许命令行接管」，
+见 [docs/PROTOCOL.md](docs/PROTOCOL.md)「命令行接管」。
+
 ## 🏗️ 架构
 
 ```

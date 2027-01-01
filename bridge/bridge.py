@@ -81,6 +81,171 @@ _cmd_closed = threading.Event()
 _stdin_done = threading.Event()
 # 读线程 -> 主线程 的指令队列（引擎必须在主线程上被驱动）
 _cmd_q = queue.Queue()
+# 主循环退出信号（bridge.shutdown 置位）
+_shutdown = threading.Event()
+# 命令通道状态文件（外部 CLI 发现用）：端口/token 只在允许时写盘
+_state_info = {"port": None, "token": None, "owner": None, "started": None}
+_state_written = False
+
+
+def _state_path(instance=None):
+    i = instance or _instance_id
+    return os.path.join(_config_dir(), "bridge_state_%d.json" % i)
+
+
+def _headless():
+    """无头桥：CLI 自己拉起、只走命令 socket、靠 bridge.shutdown 退出。"""
+    return os.environ.get("WOA_HEADLESS") == "1"
+
+
+def _cli_channel_allowed(cfg=None):
+    """命令通道的端口/token 是否允许落盘给外部 CLI。
+
+    无头桥（CLI 自己拉起的）写；带前端的桥默认不写，只有开发者选项
+    developer_cli_control_enabled 打开时才写，让 CLI 可以接管界面正在跑的实例。
+    """
+    if _headless():
+        return True
+    if cfg is None:
+        cfg = _cfg_now()
+    return bool(cfg.get("developer_cli_control_enabled", False))
+
+
+def refresh_state_file(cfg=None):
+    """写发现状态文件。端口没起来或不允许对外时是 no-op。
+
+    只有无头桥或开发者选项打开时才写：文件里有端口与一次性 token，
+    等于把这台桥的控制权交给本机能读它的人。同实例并发保护不靠它 ——
+    那把锁在 bridge_<实例>.lock（谁都能试加锁来探测）。
+    """
+    global _state_written
+    if _state_info["port"] is None:
+        return False
+    if not _cli_channel_allowed(cfg):
+        remove_state_file()          # 开关关掉：把已经暴露出去的发现文件收回来
+        return False
+    payload = {
+        "proto": PROTO,
+        "pid": os.getpid(),
+        "instance": _instance_id,
+        "owner": _state_info["owner"],
+        "started": _state_info["started"],
+        "port": _state_info["port"],
+        "token": _state_info["token"],
+        "log": os.environ.get("WOA_LOG_FILE") or None,
+    }
+    path = _state_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp-%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        _state_written = True
+        return True
+    except OSError:
+        return False
+
+
+def remove_state_file():
+    global _state_written
+    if not _state_written:
+        return
+    # Windows 上如果别的进程正打开着这份文件（CLI 刚读过），删除可能短暂失败；
+    # 重试几次再放弃。
+    for _ in range(5):
+        try:
+            os.remove(_state_path())
+            break
+        except FileNotFoundError:
+            break
+        except OSError:
+            time.sleep(0.1)
+    _state_written = False
+
+
+_lock_fh = None
+
+
+def acquire_instance_lock():
+    """同实例单实例锁：锁文件拿不到 = 已有桥在跑同一个实例。
+
+    进程死掉时系统自动释放字节锁，不会留下"僵尸锁"。返回 True 拿锁成功。
+    """
+    global _lock_fh
+    path = os.path.join(_config_dir(), "bridge_%d.lock" % _instance_id)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "a+b")
+    except OSError:
+        return True                      # 锁文件都建不了就不挡启动
+    try:
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        f.close()
+        return False
+    f.seek(0)
+    f.truncate()
+    f.write(str(os.getpid()).encode())
+    f.flush()
+    _lock_fh = f
+    return True
+
+
+def pid_alive(pid):
+    """本机进程是否还活着（只看存在，不改它）。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform.startswith("win"):
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.GetExitCodeProcess.restype = wintypes.BOOL
+        h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def read_state_file(instance=None):
+    """读发现状态文件；文件不存在或读不出返回 None。"""
+    path = _state_path(instance)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def live_state(instance=None):
+    """状态文件指向的桥还活着才返回它，陈旧文件返回 None。"""
+    st = read_state_file(instance)
+    if st and pid_alive(st.get("pid")):
+        return st
+    return None
 
 
 def install_job_object():
@@ -732,6 +897,9 @@ def m_config_save(p):
     os.replace(tmp, path)
     if "developer_rpc_diagnostics_enabled" in data:
         _rpc_diagnostics_enabled = bool(data["developer_rpc_diagnostics_enabled"])
+    if "developer_cli_control_enabled" in data and _state_info["port"] is not None:
+        # 开关变化后刷新发现文件（端口/token 是否对外由它决定）
+        refresh_state_file(data)
     return {"path": path, "keys": len(data), "merged": merged,
             "wrote": sorted((p.get("data") or {}).keys()) if merged else None}
 
@@ -755,6 +923,8 @@ def m_config_apply(p):
         return {"error": "changes 必须是非空对象", "code": "BAD_PARAMS"}
     if "developer_rpc_diagnostics_enabled" in changes:
         _rpc_diagnostics_enabled = bool(changes["developer_rpc_diagnostics_enabled"])
+    if "developer_cli_control_enabled" in changes:
+        refresh_state_file({**(_cfg_now()), **changes})
     bot = _bot
     if bot is None or not getattr(bot, "running", False):
         # 没在跑：下次 start_bot 会整份 apply_config_to_bot，这里不需要动
@@ -767,8 +937,10 @@ def m_config_apply(p):
            "running": True}
     if "developer_rpc_diagnostics_enabled" in changes:
         out["applied"].append("developer_rpc_diagnostics_enabled")
+    if "developer_cli_control_enabled" in changes:
+        out["applied"].append("developer_cli_control_enabled")
     for key in sorted(changes):
-        if key == "developer_rpc_diagnostics_enabled":
+        if key in ("developer_rpc_diagnostics_enabled", "developer_cli_control_enabled"):
             continue
         r = glue.apply_one(bot, key, cfg)
         if r == "applied":
@@ -957,6 +1129,24 @@ def m_gold_state(p):
             "enabled": bool(_cfg_now().get("gold_shop_enabled", False))}
 
 
+def m_bridge_shutdown(p):
+    """无头常驻桥的正常收尾入口（CLI 的 stop/close 用）。
+
+    只允许无头桥；带界面的实例由前端管生死的，远程关掉它会让界面引擎凭空消失。
+    先优雅停 bot（落当日统计、释放文件锁），再置主循环退出标志。
+    """
+    if not _headless():
+        return {"error": "带界面的实例不接受远程关闭，请关闭窗口", "code": "UI_OWNED"}
+    bot = _bot
+    if bot is not None and getattr(bot, "running", False):
+        try:
+            bot.stop()
+        except Exception:
+            traceback.print_exc()
+    _shutdown.set()
+    return {"shutting_down": True, "pid": os.getpid()}
+
+
 METHODS = {
     "hello": m_hello, "config.load": m_config_load, "config.save": m_config_save,
     "config.apply": m_config_apply,
@@ -968,6 +1158,7 @@ METHODS = {
     "bot.start": m_bot_start, "bot.stop": m_bot_stop, "bot.pause": m_bot_pause,
     "runtime.status": m_runtime_status, "runtime.stats": m_runtime_stats,
     "gold_shop.state": m_gold_state,
+    "bridge.shutdown": m_bridge_shutdown,
 }
 
 _RPC_DIAG_METHODS = {
@@ -1010,14 +1201,30 @@ def rpc_diag_brief(method, params, limit=240):
     return json.dumps(_redact_rpc(payload), ensure_ascii=False)[:limit]
 
 
-def dispatch(req):
+def _respond(rid, result=None, error=None, reply=None):
+    """响应照旧走 stdout（前端按这个读），若请求来自命令连接则同帧再发回那连接。
+
+    CLI 客户端只读自己那条 socket，不解析桥的 stdout。前端经由命令连接发的请求
+    会多收一条它不读的响应（它的 listen 是空函数会照样消费掉），不影响原有逻辑。
+    """
+    if reply is not None:
+        try:
+            reply({"jsonrpc": "2.0", "id": rid,
+                   **({"error": error} if error is not None else {"result": result})})
+        except Exception:
+            pass
+    return sink.respond(rid, result=result, error=error)
+
+
+def dispatch(req, reply=None):
     rid = req.get("id")
     method = req.get("method")
     if req.get("jsonrpc") != "2.0":
-        return sink.respond(rid, error={"code": -32600, "message": "not jsonrpc 2.0"})
+        return _respond(rid, error={"code": -32600, "message": "not jsonrpc 2.0"}, reply=reply)
     fn = METHODS.get(method)
     if fn is None:
-        return sink.respond(rid, error={"code": -32601, "message": "unknown method %s" % method})
+        return _respond(rid, error={"code": -32601, "message": "unknown method %s" % method},
+                        reply=reply)
     # 关键诊断默认只覆盖低频控制方法；WOA_RPC_TRACE 可临时放开全量。
     # 所有参数先脱敏，避免 webhook/token 等配置进入日志。
     trace = bool(os.environ.get("WOA_RPC_TRACE"))
@@ -1033,16 +1240,16 @@ def dispatch(req):
             brief = {k: v for k, v in res.items() if k != "proto"}
             print(">>> [RPC] #%s %s -> %s" % (
                 rid, method, json.dumps(_redact_rpc(brief), ensure_ascii=False)[:200]))
-        return sink.respond(rid, result=res)
+        return _respond(rid, result=res, reply=reply)
     except Exception as e:
         tb = traceback.format_exc()
         sink.notify("engine_error", {"method": method, "type": type(e).__name__,
                                      "message": str(e)[:500], "traceback": tb[-3000:]})
-        return sink.respond(rid, error={"code": -32000, "message": str(e)[:300],
-                                        "traceback": tb[-1500:]})
+        return _respond(rid, error={"code": -32000, "message": str(e)[:300],
+                                    "traceback": tb[-1500:]}, reply=reply)
 
 
-def _handle_line(raw):
+def _handle_line(raw, reply=None):
     line = raw.decode("utf-8", "replace").strip()
     if not line:
         return
@@ -1053,18 +1260,21 @@ def _handle_line(raw):
                                        "detail": str(e)[:200], "raw": line[:200]})
         return
     try:
-        dispatch(req)
+        dispatch(req, reply=reply)
     except Exception:
         # dispatch 自己已经兜底；走到这里说明 sink 也炸了，只能往 stderr 喊
         traceback.print_exc(file=REAL_STDOUT and sys.stderr)
 
 
-def _serve_lines(readline, name, q):
+def _serve_lines(readline, name, q, reply=None):
     """把一行行指令塞进队列，**不在自己这条线程上执行**。
 
     为什么必须这样：引擎是按"主线程驱动"写的（Tk 版就是在主循环里调它）。实测把
     device.connect 放到工作线程上执行会直接挂死 —— 桥不崩、不报错、不回包，
     之后所有请求排队超时。所以读线程只负责收字节。
+
+    reply 非空时是该连接专属的应答写回函数（命令 socket 连接用）；stdin 路线为 None，
+    响应只走 stdout（协议既有行为）。
     """
     while True:
         try:
@@ -1075,7 +1285,7 @@ def _serve_lines(readline, name, q):
         if not line:
             _note_exit("%s 对端关闭" % name)
             return
-        q.put(line)
+        q.put((line, reply))
 
 
 def start_command_socket():
@@ -1138,14 +1348,29 @@ def start_command_socket():
 def _serve_conn(conn, f, n):
     """单条鉴权连接的读线程。对端关闭是重连时的常规事件：只收自己这条连接，
     不设 `_cmd_closed` —— 那个事件现在只表示监听循环结束，否则 UI 一次重连
-    就会让桥以为前端走了而自杀。"""
-    try:
-        _serve_lines(f.readline, "命令socket#%d" % n, _cmd_q)
-    finally:
+    就会让桥以为前端走了而自杀。
+
+    该连接的响应同帧回写给它自己（reply），CLI 只读自己的 socket 就能拿到；
+    stdout 照旧也有一份（前端按这个读，忽略不是自己 id 的帧）。
+    """
+    w = conn.makefile("wb")
+
+    def reply(msg):
+        line = (json.dumps(msg, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
         try:
-            conn.close()
+            w.write(line)
+            w.flush()
         except OSError:
             pass
+
+    try:
+        _serve_lines(f.readline, "命令socket#%d" % n, _cmd_q, reply=reply)
+    finally:
+        for x in (w, conn):
+            try:
+                x.close()
+            except OSError:
+                pass
 
 
 def stdin_reader():
@@ -1153,7 +1378,11 @@ def stdin_reader():
 
     有前端时它退化成备用 —— 前端单方面关掉写端并不等于 UI 走了，那种情况下必须继续
     活着，否则挂机中的引擎会因为一条管道的生命周期而消失（这正是本 bug 的原始症状）。
+    无头模式（WOA_HEADLESS=1）不读 stdin：CLI 走命令 socket，stdin 没人在意（关闭
+    也不该让桥退出）。
     """
+    if _headless():
+        return
     try:
         _serve_lines(sys.stdin.buffer.readline, "stdin", _cmd_q)
     except Exception:
@@ -1260,6 +1489,12 @@ def _thread_excepthook(args):
 def main():
     global sink, _instance_id
     _instance_id = int(os.environ.get("WOA_INSTANCE", "1"))
+    if not acquire_instance_lock():
+        # 同实例已有桥在跑：再起一个就是两个引擎抢同一台设备。stdout 说一句原因后退出。
+        import sys as _sys
+        _sys.stderr.write("instance %d is already running (bridge lock held)\n" % _instance_id)
+        _sys.stderr.flush()
+        os._exit(3)
     sink = ProtocolSink(REAL_STDOUT, qmax=int(os.environ.get("WOA_QMAX", "4000")))
     sys.stdout = sink
     sys.stderr = sys.stderr          # stderr 留给原始文本，前端单独收
@@ -1273,6 +1508,10 @@ def main():
     warm_engine()
     start_parent_watchdog(sink)
     port, token, _cmd_th = start_command_socket()
+    _state_info.update({"port": port, "token": token,
+                        "owner": "headless" if _headless() else "ui",
+                        "started": time.time()})
+    refresh_state_file()
 
     sink.notify("engine_ready", {"proto": PROTO, "pid": os.getpid(),
                                  "instance": _instance_id, "job_object": jr,
@@ -1284,20 +1523,36 @@ def main():
     # 指令在**主线程**上执行（引擎就是按主线程驱动写的，挪到工作线程会挂死，
     # 见 _serve_lines）。读线程只往 _cmd_q 里塞。
     # 什么时候算"没人要我了"：带前端时看命令 socket（stdin 可能被前端单方面关掉，
-    # 那不代表 UI 走了 —— UI 真走了由看门狗负责，1 秒内到点）；手动跑时看 stdin。
+    # 那不代表 UI 走了 —— UI 真走了由看门狗负责，1 秒内到点）；手动跑时看 stdin；
+    # 无头模式不看 stdin 也不看 socket 关闭，只有 bridge.shutdown 能让它走。
     ui = _ui_pid()
-    reason = ""
     while True:
         try:
-            line = _cmd_q.get(timeout=0.5)
+            item = _cmd_q.get(timeout=0.5)
         except queue.Empty:
+            if _shutdown.is_set():
+                break
+            if _headless():
+                continue
             if (ui and _cmd_closed.is_set()) or (not ui and _stdin_done.is_set()):
                 break
             continue
-        _handle_line(line)
-    reason = "stdin closed" if not ui else (
-        "command socket closed" if _cmd_connected else "no front-end on cmd socket")
+        if isinstance(item, tuple):
+            line, reply = item
+        else:
+            line, reply = item, None
+        _handle_line(line, reply=reply)
+        if _shutdown.is_set():
+            break
+    if _shutdown.is_set():
+        reason = "bridge.shutdown 请求退出"
+    elif _headless():
+        reason = "headless 主循环结束"
+    else:
+        reason = "stdin closed" if not ui else (
+            "command socket closed" if _cmd_connected else "no front-end on cmd socket")
     _note_exit("%s 后自己退出" % reason)
+    remove_state_file()
     sink.notify("engine_died", {"reason": reason})
     sink.close()
     os._exit(0)

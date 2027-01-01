@@ -527,6 +527,8 @@ const configGroups = <CfgGroup>[
         Kind.bool, desc: kDeveloperRpcDiagnosticsDesc),
     CfgField('developer_dry_run_enabled', kDeveloperDryRunLabel, Kind.bool,
         desc: kDeveloperDryRunDesc),
+    CfgField('developer_cli_control_enabled', kDeveloperCliControlLabel,
+        Kind.bool, desc: kDeveloperCliControlDesc),
     // 纯界面键：引擎不读，只决定关于页要不要多画一个外链按钮。
     // 默认关 —— 普通用户看不到任何更新入口（仓库仍私有、0 个 Release）。
     CfgField('developer_show_check_update', kDeveloperShowCheckUpdateLabel,
@@ -596,6 +598,7 @@ const configDefaults = <String, Object?>{
   'developer_mode_enabled': false,
   'developer_rpc_diagnostics_enabled': false,
   'developer_dry_run_enabled': false,
+  'developer_cli_control_enabled': false,
   'developer_show_check_update': false,
   'initial_device_paths_detected': false,
   'popup_shown': false,
