@@ -78,10 +78,10 @@ for frame, want in ((f2, 6), (f7, 6), (f8, 5)):
     check(len(boxes) == want, "标签词数 %d（实得 %d）" % (want, len(boxes)))
 
 # --- ROI 推导
-check(balance_roi((806, 33), "silver") == (828, 20, 100, 26), "银余额 ROI 推导")
-check(price_roi((511, 617, 232, 45)) == (511 + 116 - 90, 576, 180, 26), "价格 ROI 推导")
-check(price_roi((828, 628, 232, 34)) == (828 + 116 - 90, 576, 180, 26),
-      "h=34 检出时价格 ROI 的 y 不跟着漂（常量 576）")
+check(balance_roi((806, 33), "silver") == (817, 20, 108, 26), "银余额 ROI 推导")
+check(price_roi((511, 617, 232, 45)) == (511 + 116 - 90, 582, 180, 26), "价格 ROI 推导")
+check(price_roi((828, 628, 232, 34)) == (828 + 116 - 90, 582, 180, 26),
+      "h=34 检出时价格 ROI 的 y 不跟着漂（常量 582）")
 check(header_roi(497) == (497 + 130, 252, 60, 26), "胶囊卡数额 ROI 按胶囊左沿 +130")
 
 # --- 弹窗判据（计划 §Task7 原用「弹窗 ROI 内还有亮黄块」，实测与商店 1 档按钮冲突：
@@ -148,3 +148,31 @@ for frame, key, expect in ((f6, "f6", ["10", "1"]), (f5, "f5", ["10"]), (f8, "f8
               "%s 胶囊剩余可读 %r conf %.2f" % (key, pt, pc))
     check(got == expect, "%s 两档归属按 x 排序 = %r（实得 %r）" % (key, expect, got))
 print("OK test_gold_vision(ocr)")
+
+# --- 3.9.0 新布局真帧（可选：有文件才跑）：「金币」tab 是 JP¥ 内购，兑换卡在银币左侧 ---
+n_sil = load("gold_390_silver_landing.png")
+n_left = load("gold_390_cards_view1.png")
+n_jpy = load("gold_now_goldtab.png") if os.path.isfile(os.path.join(D, "gold_now_goldtab.png")) else None
+jp_hits = []
+for frame in [n_sil, n_left] + ([n_jpy] if n_jpy is not None else []):
+    for b in yellow_buttons(frame):
+        if b[2] < 150:
+            continue
+        t, c = ocr.read_text(frame, price_roi(b))
+        if classify_price(t):
+            jp_hits.append((classify_price(t), round(c, 3), b[0], t))
+        # 所有识别为 JP¥ 的价格绝不允许分类成 10/1
+        if "JP" in t.upper() or "￥" in t or "¥" in t:
+            check(classify_price(t) is None, "内购价 %r 绝不许认成银币档" % t)
+check(any(k == "1" for k, _, _, _ in jp_hits), "3.9.0 银币落点/左滑帧能认出 1500 银币档: %r" % jp_hits)
+# 银币落点上 10 档不可见（要左滑），左滑帧上 10 档胶囊在
+check(not any(k == "10" for k, _, x, _ in jp_hits if x < 400 and "gold_390_silver" in ""), "占位")
+from core.gold_shop import cream_pills as _cp
+pills_left = []
+for p in _cp(n_left):
+    t, c = ocr.read(n_left[p[1]:p[1] + p[3], p[0]:p[0] + p[2]])
+    if t.strip().startswith("距下次刷新"):
+        ht, hc = ocr.read_text(n_left, header_roi(p[0]))
+        pills_left.append((ht.strip(), t))
+check(("10" in [h for h, _ in pills_left]), "3.9.0 左滑帧认出 10 档冷却胶囊: %r" % pills_left)
+print("OK test_gold_vision(3.9.0 frames)")

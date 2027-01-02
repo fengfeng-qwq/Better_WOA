@@ -84,9 +84,9 @@ POPUP_NO = (810, 607, 150, 45)
 # 两道门留出的余量足够宽，误判需要按钮铺满到八成以上。
 POPUP_YES_ON = 0.85
 POPUP_YES_OFF = 0.60
-# 价格行位置固定：同一排按钮会被检出 45/34 两种高度（卡身吃掉顶部），ROI 若跟着
-# 按钮顶边漂就会切掉数字。实测 y=576/584 两档都读 conf 1.00，计划推的 588 读出空串。
-PRICE_ROI_Y = 576
+# 价格数字行在 y=592~609（按钮顶 y=617 上方）；ROI 下沿须 ≥610 且 ≤586 起点带 6px pad，
+# 否则切掉数字下半截后 trim 分组只读出 '1'。y=578~585 在新旧帧上均 conf 0.999。
+PRICE_ROI_Y = 582
 
 
 def _mask_rects(frame, band, lo, hi, min_w, min_h):
@@ -161,9 +161,13 @@ def header_roi(pill_x):
 
 
 def balance_roi(icon_pos, kind):
-    ix, iy = icon_pos
-    w = 100 if kind == "silver" else 64
-    return (int(ix) + 22, int(iy) - 13, w, 26)
+    """顶栏余额 ROI：固定 y=20、左沿避开图标（±26~28），配合不外扩的 ocr.read 直读。
+
+    read_text 自带 6px 外扩会把图标右沿（亮黄灰度>140）连进 trim 连通组，真机上
+    '305' 曾被读成 '人'（conf 0.39）。本 ROI 在 11 张新旧真帧上直读 conf 0.97~1.00。
+    """
+    ix = int(icon_pos[0])
+    return (ix + (11 if kind == "silver" else 14), 20, 108 if kind == "silver" else 68, 26)
 
 
 def popup_yes_score(frame):

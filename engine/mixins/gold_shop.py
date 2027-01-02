@@ -82,7 +82,11 @@ class BotGoldShopMixin:
         return False
 
     def _gold_goto_gold_tab(self):
-        """落点 tab 恒可变：先读当前 tab（下划线中心），不是「金币」就点过去。"""
+        """银币兑换卡（10000/1500）在「银币」tab 左侧紧邻银币区，而「金币」tab 落在 JP¥ 内购区。
+
+        3.9.0 商店是一条连续横轨：银币 tab 初始落点右侧能看到 1 档（1500），10 档/1 档
+        完整位置只需往左滑约 500px。切到银币 tab 并停在这里即可，寻卡交给 _gold_find_target。
+        """
         for _ in range(3):
             f = self._gold_frame()
             if f is None:
@@ -90,7 +94,7 @@ class BotGoldShopMixin:
             target = None
             for a, b in G.tab_word_boxes(f):
                 t, c = self.textocr.read(f[822:864, max(0, a - 2):b + 2])
-                if t.strip() == "金币" and c >= 0.8:
+                if t.strip() == "银币" and c >= 0.8:
                     target = (a + b) / 2.0
                     break
             if target is None:
@@ -171,30 +175,61 @@ class BotGoldShopMixin:
                                          region=G.REGION_TOPBAR_ICONS)
             if pos is None:
                 return None
-            t, c = self.textocr.read_text(frame, G.balance_roi(pos, kind))
+            rx, ry, rw, rh = G.balance_roi(pos, kind)
+            t, c = self.textocr.read(frame[ry:ry + rh, rx:rx + rw])
             n = G.normalize_num(t)
             if n is None or c < G.CONF_MIN:
                 return None
             out[kind] = n
         return out
 
-    def _gold_swipe_for(self, pack, packs):
-        """目标按钮贴边/不在屏：闭环滑动补位，最多 3 次，每次重搜。"""
-        for _ in range(3):
-            info = packs.get(pack) or {}
-            btn = info.get("btn")
-            if btn is not None and btn[0] > 2 and btn[0] + btn[2] < 1598:
-                return packs
-            anchor = btn or info.get("pill")
-            if anchor is None:
-                return packs
-            cx = anchor[0] + anchor[2] / 2.0
-            if cx < 800:
-                self.adb.swipe(400, 450, 900, 450, duration_ms=300)
+    @staticmethod
+    def _gold_pack_visible(info):
+        """目标档有完整在屏内的按钮或胶囊（贴边半截不算，先滑出来再认）。"""
+        b = info.get("btn")
+        if b is not None and b[2] >= 200 and b[0] >= 20 and b[0] + b[2] <= 1580:
+            return True
+        p = info.get("pill")
+        if p is not None and p[0] >= 20 and p[0] + p[2] <= 1580:
+            return True
+        return False
+
+    def _gold_wait_track_still(self, timeout=4.0):
+        """等商店横轨惯性停稳再截图量坐标：滚动态第一下点击只停滚动、不触发按钮。"""
+        import cv2
+        t0 = time.time()
+        prev = None
+        while time.time() - t0 < timeout:
+            self._check_running()
+            f = self._gold_frame()
+            if f is None:
+                return None
+            band = f[200:700, 0:1600]
+            if prev is not None and cv2.absdiff(band, prev).mean() < 1.0:
+                return f
+            prev = band
+            self.sleep(0.35)
+        return self._gold_frame()
+
+    def _gold_find_for_pack(self, pack):
+        """等横轨停稳后在当前位置找目标档；找不到就往左滑再右滑，滑完同样等停稳。
+
+        银币 tab 初始落点已能看到 1 档；往左滑约 500px 后 10 档与 1 档通常同框居中。
+        全程只认 10000/1500 价格与胶囊头数额，绝不碰 JP¥ 内购卡。
+        """
+        f = self._gold_wait_track_still()
+        packs = self._gold_find_packs(f)
+        if self._gold_pack_visible(packs.get(pack) or {}):
+            return packs
+        for finger_right in (True, True, False, False):
+            if finger_right:
+                self.adb.swipe(250, 450, 800, 450, duration_ms=300)
             else:
-                self.adb.swipe(900, 450, 400, 450, duration_ms=300)
-            self.sleep(0.3)
-            packs = self._gold_find_packs(self._gold_frame())
+                self.adb.swipe(1350, 450, 800, 450, duration_ms=300)
+            f = self._gold_wait_track_still()
+            packs = self._gold_find_packs(f)
+            if self._gold_pack_visible(packs.get(pack) or {}):
+                return packs
         return packs
 
     def _gold_popup_confirm(self, pack):
@@ -205,14 +240,18 @@ class BotGoldShopMixin:
         正好落在 1 档购买带上 —— 那是开新弹窗，不是关弹窗，误点零容忍不许。
         """
         f = None
+        best_sc = 0.0
         for _ in range(20):
             self.sleep(0.15)
             cand = self._gold_frame()
-            if cand is not None and G.popup_yes_score(cand) >= G.POPUP_YES_ON:
-                f = cand
-                break
+            if cand is not None:
+                sc = G.popup_yes_score(cand)
+                best_sc = max(best_sc, sc)
+                if sc >= G.POPUP_YES_ON:
+                    f = cand
+                    break
         if f is None:
-            self.log("🔬 [金币] %s 档没等到确认弹窗，一个点都不下" % pack)
+            self.log("🔬 [金币] %s 档没等到确认弹窗（最高覆盖率 %.3f），一个点都不下" % (pack, best_sc))
             return False
         qt, qc = self.textocr.read_text(f, G.POPUP_QTY_ROI)
         pt, pc = self.textocr.read_text(f, G.POPUP_PRICE_ROI)
@@ -227,9 +266,7 @@ class BotGoldShopMixin:
         return True
 
     def _gold_buy_pack(self, pack, balances):
-        f = self._gold_frame()
-        packs = self._gold_find_packs(f)
-        packs = self._gold_swipe_for(pack, packs)
+        packs = self._gold_find_for_pack(pack)
         btn = (packs.get(pack) or {}).get("btn")
         if btn is None:
             return "skip"
@@ -237,7 +274,9 @@ class BotGoldShopMixin:
             self.log("🔬 [金币] 银币 %d 不足 %d，跳过 %s 档" % (
                 balances["silver"], G.PRICE[pack], pack))
             return "skip"
-        self.adb.click(btn[0] + btn[2] // 2, btn[1] + btn[3] // 2, random_offset=4)
+        bx, by = btn[0] + btn[2] // 2, btn[1] + btn[3] // 2
+        self.log("🔬 [金币] %s 档点购买按钮 (%d,%d) 框=%r" % (pack, bx, by, btn))
+        self.adb.click(bx, by, random_offset=4)
         if not self._gold_popup_confirm(pack):
             return "fail"
         for _ in range(20):
@@ -247,7 +286,17 @@ class BotGoldShopMixin:
                 break
         else:
             return "fail"
-        after = self._gold_read_balances(self._gold_frame())
+        after = None
+        t_wait0 = time.time()
+        while time.time() - t_wait0 < 4.0:
+            self.sleep(0.3)
+            cand = self._gold_read_balances(self._gold_frame())
+            if cand is None:
+                continue
+            after = cand
+            if (balances["silver"] - after["silver"] == G.PRICE[pack]
+                    and after["gold"] - balances["gold"] == G.QTY[pack]):
+                break
         if after is not None:
             d_s = balances["silver"] - after["silver"]
             d_g = after["gold"] - balances["gold"]
@@ -282,13 +331,12 @@ class BotGoldShopMixin:
         if not self._gold_enter_shop(frame):
             return self._gold_abort("进店失败")
         if not self._gold_goto_gold_tab():
-            return self._gold_abort("找不到金币 tab")
+            return self._gold_abort("找不到银币 tab")
         bought = []
         recognized = False
         for pack in G.PACKS:
             self._check_running()
-            f = self._gold_frame()
-            packs = self._gold_find_packs(f)
+            packs = self._gold_find_for_pack(pack)
             info = packs.get(pack) or {}
             due = (self.gold_store.data["packs"][pack]["next_due"] or 0) <= time.time()
             if info.get("btn") is None and info.get("pill") is None:

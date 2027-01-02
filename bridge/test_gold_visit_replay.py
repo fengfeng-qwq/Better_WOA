@@ -58,8 +58,10 @@ class FakeAdb:
         self.clicks.append((self.i, x, y))
         if self.i == 0 and 700 <= x <= 1040 and y <= 60:
             self.i = 1            # 顶栏银币胶囊 → 进店落银币 tab
+        elif 680 <= x <= 730 and 822 <= y <= 864:
+            self.i = 1            # 点「银币」标签 → 回银币落点
         elif self.i == 1 and 822 <= y <= 864:
-            self.i = 2            # 点「金币」标签
+            self.i = 2            # 其他标签（旧金币位置）
         elif self.i == 2 and 608 <= y <= 672 and x < 700:
             self.i = 3            # 点 10 档购买按钮 → 弹窗
         elif self.i == 2 and 608 <= y <= 672 and x > 700:
@@ -73,8 +75,13 @@ class FakeAdb:
         elif self.i == 6 and x <= 90 and y <= 90:
             self.i = 7            # 左上返回 → 回 MAIN
 
-    def swipe(self, *a, **k):
-        self.swipes.append(a)
+    def swipe(self, x1, y1, x2, y2, **k):
+        self.swipes.append((x1, y1, x2, y2))
+        # 3.9.0 横轨：银币落点往左看（手指右滑 x2>x1）露出金币兑换卡（回放用 f2 充当该视口）
+        if self.i == 1 and x2 > x1:
+            self.i = 2
+        elif self.i == 2 and x2 < x1:
+            self.i = 1
 
     def locate_image(self, path, confidence=0.8, screen_image=None):
         t = cv2.imread(path)
@@ -123,9 +130,9 @@ try:
     b = Bot(st)
     ok, bought = b._gold_shop_visit()
     check(ok is True, "回放整轮成功")
-    check(bought == ["10", "1"], "先10后1都买到: %r" % bought)
+    check(bought == ["10", "1"], "先10后1都买到: %r logs=%r" % (bought, b.logs))
     check(b.adb.i == 7, "状态机走到回 MAIN")
-    check(not b.adb.swipes, "happy path 不需要滑动")
+    check(len(b.adb.swipes) == 1, "happy path 从银币落点滑一次找到兑换卡: %r" % b.adb.swipes)
     check(st.data["packs"]["10"]["source"] == "local", "落盘 source local")
     check(st.data["packs"]["1"]["next_due"] is not None, "1档 next_due 已写")
     check(st.data["packs"]["10"]["next_due"] - st.data["packs"]["10"]["last_purchase"] == 7 * 86400,
@@ -139,8 +146,9 @@ try:
     st2.data["packs"]["10"]["next_due"] = 1.0
     st2.data["packs"]["1"]["next_due"] = 1.0
     b2 = Bot(st2); b2.adb.i = 6
+    b2._gold_goto_gold_tab = lambda: True  # f6 已是双冷却视口，本用例只验不购买/校准
     ok2, bought2 = b2._gold_shop_visit()
-    check(ok2 is True and bought2 == [], "冷却轮不购买")
+    check(ok2 is True and bought2 == [], "冷却轮不购买: %r %r %r" % (ok2, bought2, b2.logs))
     check(st2.data["packs"]["10"]["source"] == "game", "冷却轮校准 source game")
     check(all(not (608 <= y <= 672) for _, x, y in b2.adb.clicks), "冷却轮没点购买带")
 
@@ -242,6 +250,82 @@ try:
     check(st7.data["packs"]["1"]["last_purchase"] is None, "验收失败不写 last_purchase")
     check(any("验收未过" in m and "按游戏内冷却校准" in m for m in b7.logs),
           "验收失败有诊断行")
+
+    # ---- 3.9.0 真帧回放：「金币」tab 落在 JP¥ 内购区，兑换卡在银币左侧横轨 ----
+    P3 = {k: cv2.imread(os.path.join(D, k)) for k in
+          ("gold_now_goldtab.png", "gold_390_silver_landing.png", "gold_390_cards_view1.png")}
+    if any(v is None or v.shape[:2] != (900, 1600) for v in P3.values()):
+        print("SKIP-390：3.9.0 帧不齐，跳过 3.9.0 回放段")
+    else:
+        class Fake390(FakeAdb):
+            def __init__(self):
+                super().__init__()
+                self.i = 0                 # 0=主界面, 1=JP¥内购页, 2=银币落点, 3=左滑后双卡同框, 4=银币15000(无目标)
+                self.in_shop = False
+                self.after_buy = False
+                self.confirmed = False
+
+            def get_screenshot(self):
+                return self._cur().copy()
+
+            def _cur(self):
+                if self.i == 1:
+                    return P3["gold_now_goldtab.png"]
+                if self.i == 2:
+                    return P3["gold_390_silver_landing.png"]
+                return P3["gold_390_cards_view1.png"]
+
+            def click(self, x, y, random_offset=5):
+                self.clicks.append((self.i, x, y))
+                if not self.in_shop and 700 <= x <= 1040 and y <= 60:
+                    self.in_shop = True
+                    self.i = 1            # 进店默认落银币，但模拟落点曾停留在 JP¥ 内购页
+                elif self.in_shop and x < 90 and y < 90:
+                    self.i = 0
+                    self.in_shop = False
+                elif self.in_shop and 822 <= y <= 864:
+                    if 660 <= x <= 750:
+                        self.i = 2        # 银币 tab
+                    elif 480 <= x <= 560:
+                        self.i = 1        # 金币 tab → JP¥ 内购区
+                elif self.in_shop and 608 <= y <= 672 and not self.confirmed:
+                    if self.i == 3 and x > 1100:
+                        self.confirmed = True   # 点了 1 档 1500 按钮（弹窗复用 fake confirm）
+                    elif self.i in (1, 4):
+                        raise AssertionError("误点了非目标购买按钮（内购/无关卡）")
+
+            def swipe(self, x1, y1, x2, y2, **k):
+                self.swipes.append((x1, y1, x2, y2))
+                if not self.in_shop:
+                    return
+                if x2 > x1:               # 手指右滑 = 视口往左看
+                    if self.i in (2, 4):
+                        self.i = 3
+                else:
+                    if self.i == 3:
+                        self.i = 2
+
+        st390 = GoldStateStore(os.path.join(base, "s390.json")); st390.load()
+        b390 = Bot(st390)
+        b390.adb = Fake390()
+        b390._gold_read_balances = lambda f: ({"gold": 305, "silver": 495093}
+                                              if not b390.adb.confirmed else
+                                              {"gold": 306, "silver": 493593})
+        # 模拟弹窗「是」确认：直接跳过弹窗等待，返回 True
+        b390._gold_popup_confirm = lambda pack: True
+        # 买完 1 档后按钮消失（游戏进冷却）：在 after-buy 帧用双胶囊旧帧模拟现场刷新
+        # 退出段：Fake390 回主界面时返回真回主界面帧（带主界面锚点）        # 退出段：Fake390 回主界面时用 f1（main anchor 真帧）
+        main_frame = cv2.imread(os.path.join(D, "shot_20261114_192002.png"))
+        real_cur = b390.adb._cur
+        b390.adb._cur = lambda: main_frame if not b390.adb.in_shop else real_cur()
+        ok390, bought390 = b390._gold_shop_visit()
+        check(ok390 is True and bought390 == ["1"],
+              "3.9.0 回放买到 1 档且整轮成功: ok=%r bought=%r logs=%r" % (ok390, bought390, b390.logs[-3:]))
+        check(st390.data["packs"]["1"]["last_purchase"] is not None, "3.9.0 1 档记了购买时间")
+        check(st390.data["packs"]["10"]["last_purchase"] is None, "10 档没点（只滑过识别）")
+        check(not any(i == 1 and 608 <= y <= 672 for i, x, y in b390.adb.clicks),
+              "JP¥ 内购页一次购买按钮都没点（反向闸）")
+
     print("OK test_gold_visit_replay")
 finally:
     shutil.rmtree(base, ignore_errors=True)
