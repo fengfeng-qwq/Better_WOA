@@ -10,6 +10,8 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
       case Kind.bool:
         return SwitchListTile(
             key: ValueKey('switch:${f.key}'),
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -2),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
             subtitle: f.desc.isEmpty
@@ -32,22 +34,63 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
     }
   }
 
+  Widget _settingsCompactRow({
+    required Key key,
+    required String label,
+    String? subtitle,
+    bool monoSubtitle = false,
+    required Widget trailing,
+    required bool locked,
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+        key: key,
+        onTap: locked ? null : onTap,
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            child: Row(children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                    Text(label,
+                        style: tx(context, (t) => t.bodyMedium).copyWith(
+                            color: locked
+                                ? Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: .38)
+                                : null)),
+                    if (subtitle != null && subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(subtitle,
+                          style: tx(context, (t) => t.bodySmall,
+                              mono: monoSubtitle,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant)),
+                    ],
+                  ])),
+              const SizedBox(width: 12),
+              trailing,
+            ])));
+  }
+
   Widget _settingsTextRow(CfgField f, AppModel m, ColorScheme cs,
       {required bool locked}) {
     final raw = '${_val(f, m) ?? ''}';
     final shown = raw.isEmpty ? (f.hint.isEmpty ? '未设置' : f.hint) : raw;
-    return ListTile(
+    return _settingsCompactRow(
         key: ValueKey('settings-field:${f.key}'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
-        subtitle: Text(shown,
-            style: tx(context, (t) => t.bodySmall,
-                mono: raw.isNotEmpty, color: cs.onSurfaceVariant)),
+        label: f.label,
+        subtitle: shown,
+        monoSubtitle: raw.isNotEmpty,
         trailing: Icon(Icons.edit_outlined,
             size: 20,
             color: locked ? cs.onSurface.withValues(alpha: .38) : cs.primary),
-        enabled: !locked,
-        onTap: locked ? null : () => _editTextSetting(f, m));
+        locked: locked,
+        onTap: () => _editTextSetting(f, m));
   }
 
   Future<void> _editTextSetting(CfgField f, AppModel m) async {
@@ -67,15 +110,10 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
     final known = f.options.containsKey(raw);
     final current = known ? raw : '${f.def}';
     final label = f.options[current] ?? raw;
-    return ListTile(
+    return _settingsCompactRow(
         key: ValueKey('settings-field:${f.key}'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
-        subtitle: f.desc.isEmpty
-            ? null
-            : Text(f.desc,
-                style: tx(context, (t) => t.bodySmall,
-                    color: cs.onSurfaceVariant)),
+        label: f.label,
+        subtitle: f.desc,
         trailing: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 190),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -89,8 +127,8 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
                       ? cs.onSurface.withValues(alpha: .38)
                       : cs.onSurfaceVariant),
             ])),
-        enabled: !locked,
-        onTap: locked ? null : () => _chooseEnumSetting(f, m, raw, known));
+        locked: locked,
+        onTap: () => _chooseEnumSetting(f, m, raw, known));
   }
 
   Future<void> _chooseEnumSetting(
@@ -138,21 +176,14 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
   Widget _settingsIntRow(CfgField f, AppModel m, ColorScheme cs,
       {required bool locked}) {
     final value = _ConfigPageCore._asInt(_val(f, m), f);
-    return ListTile(
+    return _settingsCompactRow(
         key: ValueKey('settings-field:${f.key}'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
-        subtitle: f.desc.isEmpty
-            ? null
-            : Text(f.desc,
-                style: tx(context, (t) => t.bodySmall,
-                    color: cs.onSurfaceVariant)),
+        label: f.label,
+        subtitle: f.desc,
         trailing: Text('$value${f.unit.isEmpty ? '' : ' ${f.unit}'}',
             style: tx(context, (t) => t.bodyMedium, color: cs.onSurfaceVariant)),
-        enabled: !locked,
-        onTap: locked
-            ? null
-            : () async {
+        locked: locked,
+        onTap: () async {
                 final nv = await showDialog<int>(
                     context: context,
                     builder: (_) => _NumberDialog(
@@ -171,21 +202,14 @@ mixin _ConfigPageSettingsRows on State<ConfigPage>, _ConfigPageCore {
     final b = _ConfigPageCore._asInt(_valKey(m, f.maxKey), f);
     final low = a < b ? a : b;
     final high = a < b ? b : a;
-    return ListTile(
+    return _settingsCompactRow(
         key: ValueKey('settings-field:${f.key}'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        title: Text(f.label, style: tx(context, (t) => t.bodyMedium)),
-        subtitle: f.desc.isEmpty
-            ? null
-            : Text(f.desc,
-                style: tx(context, (t) => t.bodySmall,
-                    color: cs.onSurfaceVariant)),
+        label: f.label,
+        subtitle: f.desc,
         trailing: Text('$low–$high${f.unit.isEmpty ? '' : ' ${f.unit}'}',
             style: tx(context, (t) => t.bodyMedium, color: cs.onSurfaceVariant)),
-        enabled: !locked,
-        onTap: locked
-            ? null
-            : () async {
+        locked: locked,
+        onTap: () async {
                 final nv = await showDialog<({int low, int high})>(
                     context: context,
                     builder: (_) => _RangeSettingDialog(

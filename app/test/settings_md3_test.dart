@@ -336,4 +336,58 @@ void main() {
 
     await _close(tester, m);
   });
+  testWidgets('设置子页行紧凑约56dp、上下留白对称且首行不悬空', (tester) async {
+    final m = await _openGroup(tester, kGroupFeel);
+    final card = find.byKey(const ValueKey('settings-group-card'));
+    final cardRect = tester.getRect(card);
+
+    final slide = find.byKey(const ValueKey('settings-field:slide_min'));
+    final click = find.byKey(const ValueKey('settings-field:click_jitter'));
+    final think = find.byKey(const ValueKey('settings-field:thinking_mode'));
+    final confirm = find.byKey(const ValueKey('settings-field:confirm_guard_ms'));
+    final slideRect = tester.getRect(slide);
+    final clickRect = tester.getRect(click);
+    final thinkRect = tester.getRect(think);
+
+    expect(slideRect.height, inInclusiveRange(50, 62),
+        reason: '滑动耗时区间行高度应压到约 56dp');
+    expect(clickRect.height, inInclusiveRange(50, 62),
+        reason: '数值行高度应压到约 56dp');
+    expect(thinkRect.height, inInclusiveRange(50, 62),
+        reason: '枚举行高度应压到约 56dp');
+
+    // 首行标题离卡片上边框 <= 17dp（原先 ListTile 渲染约 21dp，偏悬空）
+    final firstTitle = find.descendant(
+        of: slide, matching: find.text('滑动耗时'));
+    final firstTitleRect = tester.getRect(firstTitle);
+    expect(firstTitleRect.top - cardRect.top, lessThanOrEqualTo(17));
+
+    // 首行上边距与下边距对称：标题顶到行顶 ≈ 副标题底到行底
+    final sub = find.descendant(
+        of: slide, matching: find.textContaining('毫秒'));
+    if (sub.evaluate().isNotEmpty) {
+      final subRect = tester.getRect(sub.first);
+      final topPad = firstTitleRect.top - slideRect.top;
+      final botPad = slideRect.bottom - subRect.bottom;
+      expect((topPad - botPad).abs(), lessThanOrEqualTo(4),
+          reason: '上边距 $topPad 与下边距 $botPad 应基本对称');
+    }
+
+    // 行间距一致（滑到统一紧凑行后不应再有忽高忽低）
+    final swipeRect = tester.getRect(
+        find.byKey(const ValueKey('settings-field:swipe_jitter')));
+    final gap1 = clickRect.top - slideRect.bottom;
+    final gap2 = swipeRect.top - clickRect.bottom;
+    expect((gap1 - gap2).abs(), lessThanOrEqualTo(2));
+
+    // 确认行存在则点击能打开弹窗（既有交互不回归）
+    if (confirm.evaluate().isNotEmpty) {
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('取消').first);
+      await tester.pumpAndSettle();
+    }
+    await _close(tester, m);
+  });
 }
