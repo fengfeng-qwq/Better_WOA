@@ -132,4 +132,101 @@ void main() {
         reason: '横向拖选被当成滚动，把用户从底部拽走了');
     m.dispose();
   });
+
+  testWidgets('轻蹭几行不脱钩：松手后仍回到跟随', (tester) async {
+    final m = await openLog(tester);
+    await feed(tester, m, 200, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 58));
+    await tester.pumpAndSettle();
+    expect(_offset(tester), closeTo(_max(tester), 24),
+        reason: '停在 4 行死区内，松手后应回到跟随贴底（旧 24px 阈值下这里会脱钩）');
+    expect(find.byKey(const ValueKey('log-jump-latest')), findsNothing);
+    m.dispose();
+  });
+
+  testWidgets('向上滚超过 4 行脱钩，之后位置不动、chip 报行数', (tester) async {
+    final m = await openLog(tester);
+    await feed(tester, m, 200, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 120));
+    await tester.pumpAndSettle();
+    final parked = _offset(tester);
+    expect(parked, lessThan(_max(tester) - 72),
+        reason: '拖拽没滚出 4 行死区，后续断言没有区分度');
+
+    await feed(tester, m, 30, 201);
+    expect(_offset(tester), parked, reason: '脱钩后新日志不许把位置拽走');
+    expect(find.text('↓ 30 行新日志'), findsOneWidget);
+    m.dispose();
+  });
+
+  testWidgets('自己把页面滚回最下面一行：不点按钮也恢复跟随', (tester) async {
+    final m = await openLog(tester);
+    await feed(tester, m, 200, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    await feed(tester, m, 30, 201);
+    expect(_offset(tester), lessThan(_max(tester) - 72));
+
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(_offset(tester), closeTo(_max(tester), 24),
+        reason: '滚到底部后应自动恢复贴底');
+    expect(find.byKey(const ValueKey('log-jump-latest')), findsNothing);
+
+    await feed(tester, m, 20, 231);
+    expect(_offset(tester), closeTo(_max(tester), 24),
+        reason: '自动恢复跟随之后，再来日志必须继续贴着底');
+    m.dispose();
+  });
+
+  testWidgets('用户正在滚动时日志到达不抢位置（防慢滚被拽回）', (tester) async {
+    final m = await openLog(tester);
+    await feed(tester, m, 200, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 58));
+    // 不 pumpAndSettle：150ms 空闲计时器还没到，此刻仍算「用户正在滚」
+    final parked = _offset(tester);
+    expect(parked, lessThan(_max(tester) - 24));
+    m.engine.note('滚动中到达的行');
+    m.poke();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_offset(tester), closeTo(parked, 1),
+        reason: '滚动期间新日志把用户拽回底部，慢滚永远逃不出死区');
+
+    // 松手停 150ms 后，因为还在 4 行死区内，恢复跟随回到底部
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(_offset(tester), closeTo(_max(tester), 24));
+    m.dispose();
+  });
+
+  testWidgets('主界面紧凑日志同样应用死区与滚回恢复', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1180, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final m = AppModel(fakeEngine: _FakeEngine());
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: AnimatedBuilder(
+                animation: m,
+                builder: (_, _) => LogView(model: m, compact: true)))));
+    await tester.pump();
+    await feed(tester, m, 200, 1);
+    expect(_offset(tester), closeTo(_max(tester), 24), reason: '紧凑日志默认应贴底');
+
+    // 紧凑行高 16px：死区 64px。滚 80px 应脱钩
+    await tester.drag(find.byType(ListView), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    final parked = _offset(tester);
+    expect(parked, lessThan(_max(tester) - 64),
+        reason: '紧凑视图滚出 4 行死区后应脱钩');
+    await feed(tester, m, 20, 201);
+    expect(_offset(tester), parked, reason: '紧凑视图脱钩后新日志不许拽走位置');
+
+    // 滚回底部自动恢复跟随
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(_offset(tester), closeTo(_max(tester), 24));
+    await feed(tester, m, 10, 221);
+    expect(_offset(tester), closeTo(_max(tester), 24));
+    m.dispose();
+  });
 }

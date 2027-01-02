@@ -19,15 +19,27 @@ class LogView extends StatefulWidget {
 
 class _LogViewState extends State<LogView> {
   final _sc = ScrollController();
-  bool _autoscroll = true;
-
-  /// 视图此刻是否贴着底。日志每 ~120ms 就来一行，跟着走必须以"真的在底部"为前提，
-  /// 否则用户往上翻一眼就被下一行拽回去。24px 容差：滚动条取整和最后一行的
-  /// 半行高都会让 pixels 差一点点，卡 ==maxScrollExtent 会误判成"没贴底"。
   bool _pinned = true;
 
   /// 上一次跟着走时看到的累计行号，用来算「落下了多少行新日志」。
   int _seenSeq = 0;
+
+  /// 用户正在滚动（滚轮/触控板/拖动）期间冻结自动回底，否则每 ~120ms 一行日志
+  /// 会把缓慢上滚的人反复拽回底部，永远滚不出死区。
+  bool _userScrolling = false;
+  Timer? _scrollIdle;
+
+  /// 自己 jumpTo 引起的位置变化，不算用户滚动。
+  bool _selfJump = false;
+  double? _lastPixels;
+
+  double get _itemH => widget.compact ? 16.0 : 18.0;
+
+  /// 离开底部超过 4 行（约 72px）才算脱钩：触控板轻蹭一行不掉线。
+  double get _detachSlop => _itemH * 4;
+
+  /// 滚回距底 ≤1 行内恢复跟随。
+  double get _bottomSlop => _itemH * 1;
 
   @override
   void initState() {
@@ -36,27 +48,55 @@ class _LogViewState extends State<LogView> {
   }
 
   void _trackPin() {
-    if (!mounted || !_sc.hasClients) return;
+    if (!mounted || !_sc.hasClients || _selfJump) return;
     final p = _sc.position;
-    final pinned = p.pixels >= p.maxScrollExtent - 24;
-    if (pinned != _pinned) setState(() => _pinned = pinned);
+    if (p.pixels == _lastPixels) return; // 只是 maxScrollExtent 变了，不是用户在滚
+    _lastPixels = p.pixels;
+    final gap = p.maxScrollExtent - p.pixels;
+    _markUserScrolling();
+    if (gap <= _bottomSlop) {
+      if (!_pinned) setState(() => _pinned = true);
+    } else if (gap > _detachSlop) {
+      if (_pinned) setState(() => _pinned = false);
+    }
+  }
+
+  void _markUserScrolling() {
+    _userScrolling = true;
+    _scrollIdle?.cancel();
+    _scrollIdle = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      setState(() => _userScrolling = false);
+    });
+  }
+
+  void _jumpToBottom() {
+    if (!_sc.hasClients) return;
+    final target = _sc.position.maxScrollExtent;
+    _selfJump = true;
+    _sc.jumpTo(target);
+    _selfJump = false;
+    _lastPixels = target;
   }
 
   /// 回到底部并恢复跟随。jumpTo 只能等一帧：ListView 带 itemExtent，
   /// maxScrollExtent 要等这一帧布局完才是新值。
   void _follow() {
+    _scrollIdle?.cancel();
     setState(() {
-      _autoscroll = true;
       _pinned = true;
+      _userScrolling = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_sc.hasClients) _sc.jumpTo(_sc.position.maxScrollExtent);
-      if (mounted) setState(() => _seenSeq = widget.model.engine.ring.seq);
+      if (!mounted) return;
+      _jumpToBottom();
+      setState(() => _seenSeq = widget.model.engine.ring.seq);
     });
   }
 
   @override
   void dispose() {
+    _scrollIdle?.cancel();
     _sc.removeListener(_trackPin);
     _sc.dispose();
     super.dispose();
@@ -98,14 +138,15 @@ class _LogViewState extends State<LogView> {
     final ring = widget.model.engine.ring;
     // 字号只取 M3 的 bodySmall 那一档（12/16），不再分 11 / 12.5 两套；
     // 行间距是布局不是排版，用 itemExtent 表达
-    final itemH = widget.compact ? 16.0 : 18.0;
+    final itemH = _itemH;
 
-    final following = _pinned && _autoscroll;
+    final following = _pinned && !_userScrolling;
     if (following) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_sc.hasClients) _sc.jumpTo(_sc.position.maxScrollExtent);
+        if (!mounted) return;
+        _jumpToBottom();
         // 跟上了就把账清掉，否则「落下 N 行」会一直累加
-        if (mounted && _seenSeq != ring.seq) setState(() => _seenSeq = ring.seq);
+        if (_seenSeq != ring.seq) setState(() => _seenSeq = ring.seq);
       });
     }
     final behind = ring.seq - _seenSeq;
