@@ -26,8 +26,9 @@ FRAME = "frame"
 
 
 class ProtocolSink:
-    def __init__(self, real_stdout, qmax=4000):
+    def __init__(self, real_stdout, qmax=4000, on_line=None):
         self._real = real_stdout
+        self._on_line = on_line
         self._tls = threading.local()
         self._q = queue.Queue(maxsize=qmax)
         self.dropped = 0
@@ -199,6 +200,11 @@ class ProtocolSink:
                          "params": {"seq": n, "text": body, "ts": time.time()}},
                         ensure_ascii=False, separators=(",", ":")))
                     self._tee(body)
+                    if self._on_line is not None:
+                        try:
+                            self._on_line(body)
+                        except Exception:
+                            pass
             try:
                 real.write("\n".join(out) + "\n")
                 real.flush()

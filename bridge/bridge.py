@@ -34,6 +34,7 @@ from protocol_sink import ProtocolSink  # noqa: E402
 PROTO = "1.0"
 REAL_STDOUT = sys.stdout
 sink = None
+hub = None
 _rpc_diagnostics_enabled = False
 
 
@@ -711,6 +712,14 @@ def warm_engine():
 
 
 # ---------------- RPC 方法表 ----------------
+def m_notify_test(p):
+    channel = str(p.get("channel") or "").strip().lower() or None
+    if channel not in (None, "windows", "mobile"):
+        return {"error": "channel 只支持 windows / mobile / 缺省"}
+    return hub.test(channel) if hub is not None else {
+        "mobile": "未启用", "windows": "未启用", "message": "桥还没就绪"}
+
+
 def m_hello(p):
     return {"proto": PROTO, "pid": os.getpid(), "instance": _instance_id,
             "python": sys.version.split()[0],
@@ -1158,6 +1167,7 @@ METHODS = {
     "bot.start": m_bot_start, "bot.stop": m_bot_stop, "bot.pause": m_bot_pause,
     "runtime.status": m_runtime_status, "runtime.stats": m_runtime_stats,
     "gold_shop.state": m_gold_state,
+    "notify.test": m_notify_test,
     "bridge.shutdown": m_bridge_shutdown,
 }
 
@@ -1487,7 +1497,7 @@ def _thread_excepthook(args):
 
 
 def main():
-    global sink, _instance_id
+    global sink, hub, _instance_id
     _instance_id = int(os.environ.get("WOA_INSTANCE", "1"))
     if not acquire_instance_lock():
         # 同实例已有桥在跑：再起一个就是两个引擎抢同一台设备。stdout 说一句原因后退出。
@@ -1495,7 +1505,13 @@ def main():
         _sys.stderr.write("instance %d is already running (bridge lock held)\n" % _instance_id)
         _sys.stderr.flush()
         os._exit(3)
-    sink = ProtocolSink(REAL_STDOUT, qmax=int(os.environ.get("WOA_QMAX", "4000")))
+    import notifier as _notifier
+    hub = _notifier.NotificationHub(
+        config_reader=_cfg_now,
+        device_reader=lambda: str(getattr(_bot, "target_device", None) or ""),
+    )
+    sink = ProtocolSink(REAL_STDOUT, qmax=int(os.environ.get("WOA_QMAX", "4000")),
+                        on_line=hub.on_line)
     sys.stdout = sink
     sys.stderr = sys.stderr          # stderr 留给原始文本，前端单独收
     jr = install_job_object()

@@ -80,7 +80,14 @@ nemu 调试截图、任务识别结果、原始点击/滑动、换机场状态�
 
 `hello` · `config.load` · `config.save` · `config.apply` · `device.scan` ·
 `device.connect` · `bot.start` · `bot.stop` · `bot.pause` · `runtime.status` · `runtime.stats` ·
-`bridge.shutdown`
+`gold_shop.state` · `notify.test` · `notify.stats` · `bridge.shutdown`
+
+`notify.test` 与 `notify.stats` 分别发一条测试消息和一次手动统计汇报，回包带 `mobile` /
+`windows` / `message` 三个字段，逐渠道显示「未启用」「未填写地址」「已发送」或失败原因。
+通知渠道全部默认关闭：`mobile_notify_enabled` 与 `windows_notify_enabled` 由用户手动开启；
+引擎日志经 `ProtocolSink.on_line` 交给 `bridge/notifier.py`，按老版关键字规则识别严重错误、
+运行报错与自动停止，带 25 秒节流和 90 秒同签名去重。`notify.stats` 复用 `runtime.stats` 的
+现有字段。
 
 `runtime.stats.tower` 是塔台卡片的只读快照：`state` 为 `on` / `off` / `unknown`，
 `remaining_sec` 为四个活跃控制器中最短的剩余秒数（未知时为 `null`），

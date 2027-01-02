@@ -188,7 +188,7 @@ Tk 注释里提到的 `config.json.lock` 实际从未被创建（只有 `instanc
 | 功能 | Tk 位置 | 说明 |
 |---|---|---|
 | 统计图表 UI | `_open_stats_chart` | CSV 本身**有**（写它的是引擎，见 §9.1 —— 本文件旧结论"GUI 侧写的"已更正），但没有图表入口 |
-| 手机通知 | `_send_mobile_notify` + `_refresh_notify_snapshot` | 通知快照是为了避开工作线程读 Tk 变量的 SIGSEGV；桥里没有等价物，报错不会推手机 |
+| 定时统计汇报与金币提醒 | `_do_bg_tick` + `_on_bg_tick_done` | 异常提醒已落到 `bridge/notifier.py`；周期汇报与金币提醒未启用，「通知」页只提供「立即发送统计汇报」手动按钮 |
 | 配置导出/导入 bundle | `_export_config_bundle` | 多实例打包成单文件的功能没有 |
 | 首次启动帮助/公告 | `_auto_show_help_on_first_launch` | 没有 |
 | 跟随系统主题 | `_watch_system_theme`（30s 轮询） | 前端只有手动开关 |
