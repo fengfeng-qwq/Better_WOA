@@ -1,4 +1,4 @@
-name: 构建验证包
+name: 构建安装包
 
 # 每次 push 到 main、打 tag、以及手动触发都出验证包（WOA-verify-win64，14 天过期）。
 # tag 会先复用 ci.yml 的完整测试；任何 tag 通过后都生成版本化资产并创建草稿 Release，
@@ -122,7 +122,7 @@ jobs:
           Get-ChildItem -Recurse pkg -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
           Copy-Item packaging/使用说明.txt pkg/
 
-      - name: 自检（不碰设备）
+      - name: 检查打包完整性
         shell: pwsh
         run: |
           pkg\runtime\python.exe -c "import sys, numpy, cv2, onnxruntime, lxml, adbutils, uiautomator2; print(sys.version.split()[0], 'deps ok')"

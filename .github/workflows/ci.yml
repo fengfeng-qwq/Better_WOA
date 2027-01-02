@@ -1,4 +1,4 @@
-name: 测试（不碰设备）
+name: 代码测试
 
 # 每次 push 到 main、每个 PR、以及 tag 打包流程复用本工作流时运行。
 # build-verify-package.yml 在 push main、手动与 tag 触发时都出包；tag 会先复用这里。
