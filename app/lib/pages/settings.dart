@@ -36,8 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
   static List<({String key, IconData icon, String title, String sub})>
       _visibleRows(bool developerMode) => [
         for (final row in _allRows)
-          if (developerMode ||
-              (row.key != kGroupGoldShop && row.key != kGroupMobileNotify))
+          if (developerMode || row.key != kGroupGoldShop)
             row,
       ];
 
@@ -81,7 +80,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         ? ThemeSettingsPage(model: m)
                         : row.key == kGroupGoldShop
                             ? GoldShopPage(model: m)
-                            : row.key == kGroupDeveloper
+                            : row.key == kGroupMobileNotify
+                                ? NotifySettingsPage(model: m)
+                                : row.key == kGroupDeveloper
                                 ? DeveloperSettingsPage(model: m)
                                 : row.key == kAboutTitle
                                     ? AboutPage(model: m)

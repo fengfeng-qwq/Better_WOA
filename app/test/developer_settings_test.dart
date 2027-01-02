@@ -28,14 +28,14 @@ Future<AppModel> boot(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('默认隐藏金币与通知入口，开发者页用标签集中展示三组配置', (tester) async {
+  testWidgets('默认隐藏金币入口、显示通知入口，开发者页用标签展示两组配置', (tester) async {
     final m = await boot(tester);
     m.setPage(navIndexOf('设置'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('settings-row:开发者选项')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-row:自动领取金币')), findsNothing);
-    expect(find.byKey(const ValueKey('settings-row:手机通知')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-row:通知')), findsOneWidget);
 
     await tester.tap(
       find.byKey(const ValueKey('settings-row:开发者选项')),
@@ -46,7 +46,7 @@ void main() {
     expect(find.text('开发者选项'), findsNWidgets(2));
     expect(find.byKey(const ValueKey('developer-tab-main')), findsOneWidget);
     expect(find.byKey(const ValueKey('developer-tab-gold')), findsOneWidget);
-    expect(find.byKey(const ValueKey('developer-tab-notify')), findsOneWidget);
+    expect(find.byKey(const ValueKey('developer-tab-notify')), findsNothing);
     expect(
       find.byKey(const ValueKey('switch:developer_mode_enabled')),
       findsOneWidget,
@@ -70,13 +70,6 @@ void main() {
     );
     expect(find.byKey(const ValueKey('gold-shop-refresh')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('developer-tab-notify')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('switch:mobile_notify_enabled')),
-      findsOneWidget,
-    );
-
     await tester.tap(find.byKey(const ValueKey('developer-tab-main')));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -90,7 +83,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings-row:开发者选项')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings-row:自动领取金币')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings-row:手机通知')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-row:通知')), findsOneWidget);
     m.dispose();
   });
 }

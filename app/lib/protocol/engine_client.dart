@@ -323,6 +323,7 @@ class EngineClient {
       'PYTHONIOENCODING': 'utf-8',
       'PYTHONUNBUFFERED': '1',
       'WOA_INSTANCE': '$instance',
+      'WOA_EXE_PATH': Platform.resolvedExecutable,
       // 桥靠这个号自查父进程是否还在。Job Object 管不到这个方向（它只保证
       // "我死后我的子孙一起死"），管道 EOF 也等不到 —— 桥派生的子进程继承了
       // stdin 读端，父进程死了读端仍被占着。实测强杀 UI 会留下孤儿引擎。

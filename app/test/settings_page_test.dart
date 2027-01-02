@@ -42,7 +42,7 @@ void main() {
         configGroups.firstWhere((g) => g.title == title).page;
     for (final t in [
       '外观',
-      '手机通知',
+      '通知',
       '设备与方案',
       '防检测设置',
       '防卡死',
@@ -73,11 +73,11 @@ void main() {
       );
     }
     expect(find.byKey(const ValueKey('settings-row:自动领取金币')), findsNothing);
-    expect(find.byKey(const ValueKey('settings-row:手机通知')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-row:通知')), findsOneWidget);
     expect(
       find.text('尚未生效：推送仍由桌面原程序发送'),
       findsNothing,
-      reason: '普通模式不应显示手机通知入口',
+      reason: '旧的不生效文案不该再出现',
     );
 
     await tester.tap(find.byKey(const ValueKey('settings-row:防检测设置')));

@@ -495,11 +495,11 @@ const configGroups = <CfgGroup>[
         dependsOn: 'error_restart_enabled'),
   ], note: kGroupAntiStuckNote, page: 'settings'),
   CfgGroup(kGroupMobileNotify, [
-    // 推送与定时汇报在 Flutter 这条路上还没实现：是 Tk 的 GUI 侧自己发的，
-    // 桥里没有等价物，引擎也不读这些键。写"已启用"却不发通知才是骗人，
-    // 所以把"还没生效"讲在组 note 里，一次就够。
-    CfgField('mobile_notify_enabled', kMobileNotifyEnabledLabel, Kind.bool),
-    // 取值照原程序（gui_launcher.py:1657）只有这两家，不是 pushplus。
+    CfgField('windows_notify_enabled', kWindowsNotifyEnabledLabel, Kind.bool,
+        desc: kWindowsNotifyEnabledDesc),
+    CfgField('mobile_notify_enabled', kMobileNotifyEnabledLabel, Kind.bool,
+        desc: kMobileNotifyEnabledDesc),
+    // 取值只有企业微信与钉钉两家。
     CfgField('mobile_notify_provider', kMobileNotifyProviderLabel, Kind.enumv,
         def: 'wecom', dependsOn: 'mobile_notify_enabled',
         options: {'wecom': kMobileNotifyProviderOptWecom, 'dingtalk': kMobileNotifyProviderOptDingtalk},
@@ -510,12 +510,14 @@ const configGroups = <CfgGroup>[
     CfgField('mobile_notify_keyword', kMobileNotifyKeywordLabel, Kind.strv,
         dependsOn: 'mobile_notify_enabled',
         desc: kMobileNotifyKeywordDesc),
-    CfgField('mobile_stats_report_enabled', kMobileStatsReportEnabledLabel, Kind.bool),
+    // 下面三项本轮只保留配置、不启用周期触发，如实写明。
+    CfgField('mobile_stats_report_enabled', kMobileStatsReportEnabledLabel, Kind.bool,
+        desc: kMobileStatsReportEnabledDesc),
     CfgField('mobile_stats_report_hours', kMobileStatsReportHoursLabel, Kind.intv,
         min: 1, max: 24, step: 1, unit: kMobileStatsReportHoursUnit, def: 6,
         dependsOn: 'mobile_stats_report_enabled'),
-    // 提醒由 Tk 的 GUI 侧按 gold_remind_last_* 两个时间戳自己判断，不参与挂机决策。
-    CfgField('gold_remind_enabled', kGoldRemindEnabledLabel, Kind.bool),
+    CfgField('gold_remind_enabled', kGoldRemindEnabledLabel, Kind.bool,
+        desc: kGoldRemindEnabledDesc),
   ], page: 'settings', note: kGroupMobileNotifyNote),
   // 自动领取金币：账号级开关，不进机场档（按机场生效的那份真源在引擎侧
   // engine/core/airport_id.py 的 OVERRIDE_KEYS，这里加了也不会被按机场读到）。
@@ -593,6 +595,7 @@ const configDefaults = <String, Object?>{
   'leave_auto_pause': false, 'error_restart_enabled': false,
   'auto_delay_enabled': false, 'auto_delay_units': 3,
   'click_jitter': 6, 'swipe_jitter': 8, 'confirm_guard_ms': 250,
+  'windows_notify_enabled': false,
   'mobile_notify_enabled': false, 'mobile_stats_report_enabled': false,
   'gold_remind_enabled': false,
   // 自动领取金币：默认必须关（这条是产品边界，不是保守起见）

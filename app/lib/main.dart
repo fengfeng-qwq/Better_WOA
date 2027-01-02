@@ -29,6 +29,7 @@ part 'pages/rotation_logic.dart';
 part 'pages/settings.dart';
 part 'pages/settings_developer.dart';
 part 'pages/settings_gold.dart';
+part 'pages/settings_notify.dart';
 part 'pages/settings_list.dart';
 part 'widgets/int_box.dart';
 part 'widgets/m3_input.dart';

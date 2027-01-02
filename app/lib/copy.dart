@@ -51,11 +51,11 @@ const String kGroupGoldShopNote =
 /// 分组 防检测设置 的 note
 const String kGroupFeelNote = '这些管的是模拟人手的时长与抖动。';
 
-/// 分组标题 手机通知
-const String kGroupMobileNotify = '手机通知';
+/// 分组标题 通知
+const String kGroupMobileNotify = '通知';
 
-/// 分组 手机通知 的 note
-const String kGroupMobileNotifyNote = '这版不发通知：推送、定时汇报和金币提醒都由桌面原程序发。';
+/// 分组 通知 的 note
+const String kGroupMobileNotifyNote = '默认全关，按需开启；脚本严重错误、运行报错与自动停止时会发提醒。';
 
 /// 分组标题 不起飞模式
 const String kGroupNoTakeoff = '不起飞模式';
@@ -280,8 +280,17 @@ const String kLeaveAutoPauseDesc = '前台不是游戏时自动暂停，回到�
 /// 配置字段 `leave_auto_pause`
 const String kLeaveAutoPauseLabel = '离开游戏自动暂停';
 
+/// 配置字段 `windows_notify_enabled`
+const String kWindowsNotifyEnabledLabel = '启用 Windows 通知';
+
+/// 配置字段 `windows_notify_enabled`
+const String kWindowsNotifyEnabledDesc = '异常时用系统通知提醒，不需要额外配置。';
+
 /// 配置字段 `mobile_notify_enabled`
 const String kMobileNotifyEnabledLabel = '启用手机报错提醒';
+
+/// 配置字段 `mobile_notify_enabled`
+const String kMobileNotifyEnabledDesc = '异常时推送到企业微信或钉钉机器人。';
 
 /// 配置字段 `mobile_notify_keyword`
 const String kMobileNotifyKeywordDesc = '有的机器人要求消息里含指定关键词才放行。';
@@ -301,8 +310,26 @@ const String kMobileNotifyWebhookDesc = '含密钥，只存在本机，界面不
 /// 配置字段 `mobile_notify_webhook`
 const String kMobileNotifyWebhookLabel = 'Webhook 地址';
 
+/// 通知页三张渠道卡与测试行
+const String kNotifyCardWindows = 'Windows 通知';
+const String kNotifyCardWindowsSub = '异常时用系统通知提醒，不需要额外配置。';
+const String kNotifyCardMobile = '手机推送';
+const String kNotifyCardMobileSub = '异常时推送到企业微信或钉钉机器人。';
+const String kNotifyCardSchedule = '定时统计与金币提醒';
+const String kNotifyCardScheduleSub = '定时触发暂未启用，下方设置只保留待用。';
+const String kNotifyTestRow = '发送测试通知';
+const String kNotifyTestRowSub = '立刻发一条测试消息，验证这个渠道是否打通。';
+const String kNotifyTestSend = '发送';
+const String kNotifyNoReply = '桥没有回包，先确认引擎已连接。';
+
 /// 配置字段 `mobile_stats_report_enabled`
 const String kMobileStatsReportEnabledLabel = '启用定时统计汇报';
+
+/// 配置字段 `mobile_stats_report_enabled`
+const String kMobileStatsReportEnabledDesc = '定时汇报暂未启用，开启也只保存设置。';
+
+/// 配置字段 `gold_remind_enabled`
+const String kGoldRemindEnabledDesc = '定时金币提醒暂未启用。';
 
 /// 配置字段 `mobile_stats_report_hours`
 const String kMobileStatsReportHoursLabel = '汇报间隔';
@@ -588,7 +615,8 @@ const String kSettingsAppearanceSub = '深浅色、配色、纯黑与文本缩�
 const String kSettingsFeelSub = '滑动时长、点击/滑动抖动、随机思考';
 const String kSettingsAntiStuckSub = '连续告警自愈、离开自动暂停、错误频繁重启';
 const String kSettingsDeviceSub = 'ADB/模拟器路径、截图与触控方案';
-const String kSettingsNotifySub = '尚未生效：推送仍由桌面原程序发送';
+const String kSettingsNotifySub = '异常提醒、系统通知与手动测试';
+const String kSettingsNotifyHint = '每张卡片右侧开关控制该渠道；点卡片展开设置与测试。';
 
 /// 设置页入口行「自动领取金币」的副标题
 const String kSettingsGoldShopSub = '银币换金币：两档冷却与下次可买时间';
@@ -596,10 +624,10 @@ const String kSettingsPageHint = '点一行进入对应设置；跟机场无关�
 
 /// 开发者选项
 const String kGroupDeveloper = '开发者选项';
-const String kGroupDeveloperNote = '集中管理测试功能、自动领取金币与手机通知；开发者模式开启后，设置主页也会显示后两项入口。';
+const String kGroupDeveloperNote = '集中管理测试功能与自动领取金币；开发者模式开启后，设置主页也会显示后一项入口。';
 const String kSettingsDeveloperSub = '测试功能、详细日志与实验性设置';
 const String kDeveloperModeLabel = '开发者模式';
-const String kDeveloperModeDesc = '前端显示全部日志、取消重复折叠，并在设置主页显示自动领取金币和手机通知入口。';
+const String kDeveloperModeDesc = '前端显示全部日志、取消重复折叠，并在设置主页显示自动领取金币入口。';
 const String kDeveloperRpcDiagnosticsLabel = 'RPC 关键诊断';
 const String kDeveloperRpcDiagnosticsDesc = '记录启停、配置和机场切换等关键请求；普通用户日志中仍会隐藏。';
 const String kDeveloperDryRunLabel = '只读观察模式';

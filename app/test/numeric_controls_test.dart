@@ -78,11 +78,11 @@ Future<AppModel> pumpConfig(WidgetTester tester,
 }
 
 void main() {
-  test('字段清单本身：数字字段 11+1，键共 13 个', () {
+  test('字段清单本身：数字字段 12+1，键共 14 个', () {
     final fs = numericFields();
-    expect(fs.where((f) => f.kind == Kind.intv).length, 11);
+    expect(fs.where((f) => f.kind == Kind.intv).length, 12);
     expect(fs.where((f) => f.kind == Kind.rangepair).length, 1);
-    expect(numericKeys().length, 13);
+    expect(numericKeys().length, 14);
   });
 
   test('T4 源码层面：2023 滑条几何覆写与 _steppers 都删干净了', () {

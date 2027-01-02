@@ -1,4 +1,4 @@
-/// 开发者选项：开发者开关、自动领取金币与手机通知。
+/// 开发者选项：开发者开关与自动领取金币。
 part of '../main.dart';
 
 class DeveloperSettingsPage extends StatelessWidget {
@@ -10,7 +10,7 @@ class DeveloperSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = model;
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -25,10 +25,6 @@ class DeveloperSettingsPage extends StatelessWidget {
                 key: const ValueKey('developer-tab-gold'),
                 text: kGroupGoldShop,
               ),
-              Tab(
-                key: const ValueKey('developer-tab-notify'),
-                text: kGroupMobileNotify,
-              ),
             ],
           ),
           Expanded(
@@ -36,11 +32,6 @@ class DeveloperSettingsPage extends StatelessWidget {
               children: [
                 _DeveloperMainTab(model: m),
                 GoldShopPage(model: m),
-                ConfigPage(
-                  model: m,
-                  only: 'settings',
-                  onlyGroup: kGroupMobileNotify,
-                ),
               ],
             ),
           ),
